@@ -1377,28 +1377,138 @@ def fetch_events_data(tickers: tuple) -> dict:
     return result
 
 
-@st.cache_data(ttl=900, show_spinner=False)
-def fetch_history(tickers: list[str], start: str, end: str) -> pd.DataFrame:
-    """Descarga histórico de precios de cierre (ajustados)."""
-    if not tickers:
+class _HistoryUnavailable(Exception):
+    """La descarga de históricos no devolvió datos (no se guarda en caché)."""
+
+
+_HIST_FAILS: dict = {}     # (tickers, start, end) → (hora del fallo, motivo)
+_HIST_STATUS: dict = {}    # último motivo de fallo, para mostrarlo en pantalla
+
+
+def _closes_from_download(raw, tickers: list[str]) -> pd.DataFrame:
+    if raw is None or raw.empty:
         return pd.DataFrame()
+    if isinstance(raw.columns, pd.MultiIndex):
+        df = raw["Close"].copy()
+    else:
+        df = raw[["Close"]].copy() if "Close" in raw.columns else raw.copy()
+        if len(tickers) == 1:
+            df.columns = [tickers[0]]
+    df.index = pd.to_datetime(df.index).tz_localize(None)
+    return df.dropna(how="all", axis=1).dropna(how="all")
+
+
+def _yf_error_summary() -> str:
+    """Mensaje de error que yfinance guarda internamente (no lanza excepción)."""
     try:
-        # yfinance trata `end` como exclusivo: sumar 1 día para incluir la fecha final
-        end_incl = (pd.Timestamp(end) + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
-        raw = yf.download(tickers, start=start, end=end_incl,
-                          auto_adjust=True, progress=False, threads=True)
-        if raw.empty:
-            return pd.DataFrame()
-        if isinstance(raw.columns, pd.MultiIndex):
-            df = raw["Close"].copy()
-        else:
-            df = raw[["Close"]].copy() if "Close" in raw.columns else raw.copy()
-            if len(tickers) == 1:
-                df.columns = [tickers[0]]
-        df.index = pd.to_datetime(df.index).tz_localize(None)
-        return df.ffill().dropna(how="all")
+        errs = dict(getattr(yf.shared, "_ERRORS", {}) or {})
     except Exception:
+        errs = {}
+    if not errs:
+        return ""
+    msgs = list(dict.fromkeys(str(m)[:160] for m in errs.values()))
+    return f"{len(errs)} ticker(s) sin respuesta — {msgs[0]}"
+
+
+def _download_history(tickers: list[str], start: str, end: str) -> tuple[pd.DataFrame, str]:
+    """
+    Descarga cierres ajustados con reintentos: (1) lote, (2) lote sin hilos para
+    lo que faltó, (3) uno por uno. Devuelve (precios, motivo si algo falló).
+    """
+    import time
+    # yfinance trata `end` como exclusivo: sumar 1 día para incluir la fecha final
+    end_incl = (pd.Timestamp(end) + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+    if pd.Timestamp(start) >= pd.Timestamp(end_incl):
+        return pd.DataFrame(), f"El rango de fechas está vacío ({start} → {end})."
+
+    frames, reason = [], ""
+    missing = list(tickers)
+    for attempt, threads in enumerate((True, False)):
+        if not missing:
+            break
+        if attempt:
+            time.sleep(1.5)
+        try:
+            got = _closes_from_download(
+                yf.download(missing, start=start, end=end_incl, auto_adjust=True,
+                            progress=False, threads=threads), missing)
+        except Exception as e:
+            got, reason = pd.DataFrame(), f"{type(e).__name__}: {str(e)[:160]}"
+        if not got.empty:
+            frames.append(got)
+            missing = [t for t in missing if t not in got.columns]
+        else:
+            reason = _yf_error_summary() or reason
+
+    if missing and len(missing) <= 30:
+        for t in list(missing):
+            try:
+                h = yf.Ticker(t).history(start=start, end=end_incl, auto_adjust=True)["Close"].dropna()
+                if not h.empty:
+                    h.index = pd.to_datetime(h.index).tz_localize(None).normalize()
+                    frames.append(h.rename(t).to_frame())
+                    missing.remove(t)
+            except Exception as e:
+                reason = reason or f"{type(e).__name__}: {str(e)[:160]}"
+
+    if not frames:
+        return pd.DataFrame(), (reason or _yf_error_summary()
+                                or "Yahoo Finance no devolvió datos para ese rango.")
+    df = pd.concat(frames, axis=1)
+    df = df.loc[:, ~df.columns.duplicated()].sort_index()
+    df = df[[t for t in tickers if t in df.columns]]
+    return df.ffill().dropna(how="all"), ""
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def _fetch_history_cached(tickers: tuple, start: str, end: str) -> pd.DataFrame:
+    df, reason = _download_history(list(tickers), start, end)
+    if df.empty:
+        # Lanzar para que st.cache_data NO guarde el resultado vacío 15 minutos
+        raise _HistoryUnavailable(reason)
+    return df
+
+
+def fetch_history(tickers: list[str], start: str, end: str) -> pd.DataFrame:
+    """
+    Histórico de precios de cierre (ajustados). Tolera fallos temporales de Yahoo:
+    no guarda en caché una descarga vacía, reintenta, y si aun así falla devuelve
+    la última descarga buena de esta sesión. El motivo queda en _HIST_STATUS.
+    """
+    import time
+    clean = list(dict.fromkeys(
+        str(t).strip() for t in (tickers or [])
+        if t and str(t).strip() and str(t).strip().upper() not in ("NAN", "NONE", CASH_TICKER)))
+    if not clean:
         return pd.DataFrame()
+    key = (tuple(clean), start, end)
+    good_key = (tuple(clean), start)
+    try:
+        last_good = st.session_state.setdefault("_hist_last_good", {})
+    except Exception:
+        last_good = {}
+
+    failed = _HIST_FAILS.get(key)
+    if failed and time.time() - failed[0] < 45:        # no martillar a Yahoo en cada clic
+        _HIST_STATUS.update(error=failed[1], stale=good_key in last_good)
+        return last_good.get(good_key, pd.DataFrame())
+    try:
+        df = _fetch_history_cached(*key)
+        _HIST_FAILS.pop(key, None)
+        _HIST_STATUS.update(error="", stale=False)
+        last_good[good_key] = df
+        return df
+    except Exception as e:
+        reason = str(e) or type(e).__name__
+        _HIST_FAILS[key] = (time.time(), reason)
+        _HIST_STATUS.update(error=reason, stale=good_key in last_good)
+        return last_good.get(good_key, pd.DataFrame())
+
+
+def clear_history_cache() -> None:
+    _fetch_history_cached.clear()
+    _HIST_FAILS.clear()
+    _HIST_STATUS.clear()
 
 
 @st.cache_data(ttl=300, show_spinner=False)
@@ -7018,6 +7128,99 @@ def _render_discovery_tab() -> None:
             )
 
 
+def compute_relative_metrics(port_r: pd.Series, bench_r: pd.Series, rf_annual: float = 0.0) -> dict:
+    """Riesgo y rendimiento del portafolio RELATIVO al benchmark (retornos diarios)."""
+    both = pd.concat([port_r.rename("p"), bench_r.rename("b")], axis=1, join="inner").dropna()
+    if len(both) < 20:
+        return {}
+    p, b = both["p"], both["b"]
+    rf_d = rf_annual / TRADING_DAYS
+    var_b = float(b.var())
+    beta = float(p.cov(b) / var_b) if var_b > 0 else float("nan")
+    corr = float(p.corr(b))
+    active = p - b
+    te = float(active.std() * np.sqrt(TRADING_DAYS))
+    up, down = b > 0, b < 0
+
+    def _capture(mask) -> float:
+        if mask.sum() < 5 or abs(b[mask].mean()) < 1e-12:
+            return float("nan")
+        return float(p[mask].mean() / b[mask].mean())
+
+    return {
+        "Beta":             beta,
+        # Alfa de Jensen: lo que rindió por encima de lo que explica su beta
+        "Alpha anual":      float(((p - rf_d).mean() - beta * (b - rf_d).mean()) * TRADING_DAYS),
+        "Correlación":      corr,
+        "R²":               corr ** 2,
+        "Tracking error":   te,
+        "Information ratio": float(active.mean() * TRADING_DAYS / te) if te > 0 else float("nan"),
+        "Captura alcista":  _capture(up),
+        "Captura bajista":  _capture(down),
+        "N":                len(both),
+    }
+
+
+def _extreme_stats(r: pd.Series) -> dict:
+    """Mejor/peor día y mes, y % de meses positivos."""
+    if r.empty:
+        return {}
+    monthly = (1 + r).resample("ME").prod() - 1
+    return {
+        "Mejor día": float(r.max()), "Peor día": float(r.min()),
+        "Mejor mes": float(monthly.max()) if len(monthly) else float("nan"),
+        "Peor mes":  float(monthly.min()) if len(monthly) else float("nan"),
+        "Meses positivos": float((monthly > 0).mean()) if len(monthly) else float("nan"),
+    }
+
+
+def _period_returns(level: pd.Series, as_of: pd.Timestamp | None = None) -> dict:
+    """Rendimiento de una serie de nivel (base 100) en ventanas estándar."""
+    s = level.dropna()
+    if len(s) < 2:
+        return {}
+    end = s.index[-1]
+    last = float(s.iloc[-1])
+    windows = {
+        "1 semana":  end - pd.Timedelta(days=7),
+        "1 mes":     end - pd.DateOffset(months=1),
+        "3 meses":   end - pd.DateOffset(months=3),
+        "6 meses":   end - pd.DateOffset(months=6),
+        "Año en curso": pd.Timestamp(year=end.year, month=1, day=1) - pd.Timedelta(days=1),
+        "1 año":     end - pd.DateOffset(years=1),
+    }
+    out = {}
+    for name, cut in windows.items():
+        if cut < s.index[0]:
+            continue                      # la serie no cubre esa ventana completa
+        base = float(s[:cut].iloc[-1])
+        if base > 0:
+            out[name] = last / base - 1
+    out["Desde el inicio"] = last / float(s.iloc[0]) - 1
+    return out
+
+
+def _render_history_error(start_dt, end_dt, tickers: list[str]) -> None:
+    """Explica por qué no hay históricos y ofrece reintentar (antes: un mensaje genérico)."""
+    reason = _HIST_STATUS.get("error", "")
+    today = _today_mx()
+    if start_dt.date() > end_dt.date():
+        st.error(f"La fecha de inicio ({start_dt.date()}) es posterior a la final ({end_dt.date()}). "
+                 "Corrige el período arriba.")
+    elif start_dt.date() >= today:
+        st.info(f"El período empieza el {start_dt.date()}: todavía no hay días de mercado que mostrar. "
+                "Elige una fecha de inicio anterior o vuelve cuando cierre la primera sesión.")
+    else:
+        st.error("No se pudieron descargar los precios históricos de Yahoo Finance. "
+                 "Suele ser un bloqueo temporal por exceso de peticiones; no afecta tus datos.")
+        if reason:
+            st.caption(f"Detalle técnico: {reason}")
+        st.caption(f"Período pedido: {start_dt.date()} → {end_dt.date()} · {len(tickers)} tickers.")
+    if st.button("↻ Reintentar descarga", key="perf_retry_hist", type="primary"):
+        clear_history_cache()
+        st.rerun()
+
+
 def tab_performance() -> None:
     hdf = holdings_df()
     if hdf.empty:
@@ -7123,8 +7326,17 @@ def tab_performance() -> None:
         )
 
     if prices_df.empty:
-        st.error("No se pudieron obtener datos históricos.")
+        _render_history_error(start_dt, end_dt, tickers + all_bench_t)
         return
+    if _HIST_STATUS.get("error") and _HIST_STATUS.get("stale"):
+        st.warning("Yahoo Finance no respondió ahora; se muestran los últimos precios descargados "
+                   "en esta sesión.")
+    _no_px = [t for t in tickers if t not in prices_df.columns and t != CASH_TICKER]
+    if _no_px:
+        st.caption(f"⚠️ Sin precios históricos para **{', '.join(_no_px)}**: no se incluyen en la "
+                   "curva ni en las métricas (revisa el ticker o si dejó de cotizar).")
+    if bench not in prices_df.columns:
+        st.caption(f"⚠️ Sin datos del benchmark **{bench}**: las comparaciones no estarán disponibles.")
 
     # ── Curva de equity del portafolio (basada en transacciones reales) ──
     # Usa el historial de compras/ventas para saber exactamente qué se
@@ -7163,7 +7375,10 @@ def tab_performance() -> None:
 
     # Retornos diarios limpios (sin efecto de depósitos)
     port_returns  = twr_aligned.pct_change().dropna()
-    bench_returns = bench_series.pct_change().dropna() if not bench_series.empty else pd.Series(dtype=float)
+    # Benchmark en las mismas fechas que el portafolio (antes usaba todo el rango
+    # pedido, aunque tu primera compra fuera posterior)
+    bench_returns = (bench_aligned.pct_change().dropna() if not bench_series.empty
+                     else pd.Series(dtype=float))
 
     # ── Vista en pesos: (1 + r_USD)·(1 + r_tipo_de_cambio) − 1 ──
     fx_series = pd.Series(dtype=float)
@@ -7272,6 +7487,70 @@ def tab_performance() -> None:
             color = "#ff453a" if bench_metrics.get("Max Drawdown", 0) < 0 else "#30d158"
             kpi_card("Max DD", f"{bench_metrics.get('Max Drawdown', 0):.1%}", accent=color)
         st.caption(f"Retorno anualizado: **{bench_ann:.1%}**")
+
+    # ── Riesgo frente al benchmark: beta, alfa, correlación, capturas ──
+    rel = compute_relative_metrics(port_returns, bench_returns, rf_rate)
+    if rel:
+        section(f"RIESGO Y RENDIMIENTO FRENTE A {bench}")
+
+        def _fmt(v, f):
+            return "—" if v is None or (isinstance(v, float) and np.isnan(v)) else format(v, f)
+
+        _beta, _alpha = rel["Beta"], rel["Alpha anual"]
+        _cu, _cd = rel["Captura alcista"], rel["Captura bajista"]
+        r1, r2, r3, r4, r5, r6 = st.columns(6)
+        with r1: kpi_card("Beta", _fmt(_beta, ".2f"),
+                          "más volátil que el índice" if _beta > 1.05 else
+                          "menos volátil que el índice" if _beta < 0.95 else "similar al índice",
+                          accent="#bf5af2")
+        with r2: kpi_card("Alfa anual", _fmt(_alpha, "+.1%"), "por encima de lo que explica su beta",
+                          accent="#30d158" if _alpha >= 0 else "#ff453a")
+        with r3: kpi_card("Correlación", _fmt(rel["Correlación"], ".2f"),
+                          f"R² {_fmt(rel['R²'], '.0%')} del movimiento")
+        with r4: kpi_card("Tracking error", _fmt(rel["Tracking error"], ".1%"),
+                          f"Info ratio {_fmt(rel['Information ratio'], '.2f')}")
+        with r5: kpi_card("Captura alcista", _fmt(_cu, ".0%"), "de las subidas del índice",
+                          accent="#30d158" if not np.isnan(_cu) and _cu >= 1 else "")
+        with r6: kpi_card("Captura bajista", _fmt(_cd, ".0%"), "de las caídas del índice",
+                          accent="#30d158" if not np.isnan(_cd) and _cd < 1 else "#ff453a")
+        st.caption(
+            f"**Beta {_fmt(_beta, '.2f')}:** si {bench} se mueve 1%, tu portafolio se ha movido en "
+            f"promedio {_fmt(_beta, '.2f')}%. **Alfa:** rendimiento extra que no viene de simplemente "
+            f"seguir al índice. **Capturas:** lo ideal es más de 100% en las subidas y menos de 100% "
+            f"en las caídas. Calculado con {rel['N']} días.")
+
+    # ── Rendimiento por periodo ───────────────────────────────
+    _pr_port  = _period_returns(twr_aligned)
+    _pr_bench = _period_returns(bench_norm) if not bench_norm.empty else {}
+    if _pr_port:
+        section("RENDIMIENTO POR PERIODO")
+        _th = ("padding:8px 14px;font-size:0.62rem;letter-spacing:.8px;color:#636366;"
+               "text-transform:uppercase;font-weight:700;text-align:right;")
+        _rows_pr = ""
+        for _name, _pv in _pr_port.items():
+            _bv = _pr_bench.get(_name)
+            _df = _pv - _bv if _bv is not None else None
+            _c  = lambda v: "#30d158" if v >= 0 else "#ff453a"
+            _rows_pr += (
+                f"<tr style='border-bottom:1px solid rgba(255,255,255,0.05);'>"
+                f"<td style='padding:8px 14px;color:#d1d1d6;'>{_name}</td>"
+                f"<td style='padding:8px 14px;text-align:right;font-weight:700;color:{_c(_pv)};'>{_pv:+.1%}</td>"
+                + (f"<td style='padding:8px 14px;text-align:right;color:{_c(_bv)};'>{_bv:+.1%}</td>"
+                   f"<td style='padding:8px 14px;text-align:right;font-weight:700;color:{_c(_df)};'>"
+                   f"{_df * 100:+.1f} pts</td>" if _bv is not None else
+                   "<td style='padding:8px 14px;text-align:right;color:#636366;'>—</td>"
+                   "<td style='padding:8px 14px;text-align:right;color:#636366;'>—</td>")
+                + "</tr>")
+        st.markdown(
+            "<div style='overflow-x:auto;border:1px solid rgba(255,255,255,0.08);border-radius:14px;'>"
+            "<table style='width:100%;border-collapse:collapse;font-family:DM Mono,monospace;"
+            "font-size:0.82rem;'><thead><tr style='background:rgba(255,255,255,0.03);'>"
+            f"<th style='{_th}text-align:left;'>Periodo</th><th style='{_th}'>Tu portafolio</th>"
+            f"<th style='{_th}'>{bench}</th><th style='{_th}'>Diferencia</th></tr></thead>"
+            f"<tbody>{_rows_pr}</tbody></table></div>",
+            unsafe_allow_html=True)
+        st.caption("Rendimiento TWR (sin efecto de aportaciones). Solo aparecen los periodos que "
+                   "tu historial cubre completos.")
 
     st.markdown("<br>", unsafe_allow_html=True)
 
@@ -7418,6 +7697,87 @@ def tab_performance() -> None:
         f"<span>{'⚠️ En drawdown' if _in_dd else '✓ En máximos'}</span>"
         f"</div>", unsafe_allow_html=True)
 
+    # ── Beta y correlación móviles ────────────────────────────
+    _both = pd.concat([port_returns.rename("p"), bench_returns.rename("b")],
+                      axis=1, join="inner").dropna()
+    _win = 60 if len(_both) >= 90 else (30 if len(_both) >= 50 else 0)
+    if _win:
+        section(f"BETA Y CORRELACIÓN MÓVILES ({_win} DÍAS)")
+        _roll_beta = (_both["p"].rolling(_win).cov(_both["b"]) / _both["b"].rolling(_win).var()).dropna()
+        _roll_corr = _both["p"].rolling(_win).corr(_both["b"]).dropna()
+        fig_rb = go.Figure()
+        fig_rb.add_trace(go.Scatter(x=_roll_beta.index, y=_roll_beta.values, name="Beta",
+                                    line=dict(color="#bf5af2", width=2),
+                                    hovertemplate="Beta %{y:.2f}<extra></extra>"))
+        fig_rb.add_trace(go.Scatter(x=_roll_corr.index, y=_roll_corr.values, name="Correlación",
+                                    line=dict(color="#64d2ff", width=1.5, dash="dot"),
+                                    hovertemplate="Correlación %{y:.2f}<extra></extra>"))
+        fig_rb.add_hline(y=1, line_width=1, line_dash="dot", line_color="rgba(255,255,255,0.25)")
+        fig_rb.update_layout(**PLOTLY_LAYOUT, height=300)
+        fig_rb.update_layout(legend=dict(orientation="h", y=1.0, yanchor="bottom", x=0,
+                                         bgcolor="rgba(0,0,0,0)"))
+        st.plotly_chart(fig_rb, width="stretch", config=PLOTLY_CONFIG)
+        st.caption(f"Cómo ha cambiado tu exposición a {bench}. Beta arriba de 1 (línea punteada): "
+                   "en ese tramo el portafolio amplificaba los movimientos del índice.")
+
+    # ── Posiciones: beta, riesgo y aporte ─────────────────────
+    section("POSICIONES — BETA, RIESGO Y APORTE")
+    _realized = compute_realized_pnl(txns)["by_ticker"]
+    _bench_r_full = prices_df[bench].pct_change() if bench in prices_df.columns else None
+    _pos_rows, _w_beta, _w_cov = [], 0.0, 0.0
+    for _, _r in hdf.iterrows():
+        _t   = str(_r["Ticker"])
+        _px  = float(_live_now.get(_t, {}).get("price", 0) or 0)
+        _val = float(_r["Shares"]) * _px
+        _w   = _val / _nav_now if _nav_now > 0 else 0.0
+        _row = {"Ticker": _t, "Peso": _w * 100, "Beta": None, "Volatilidad": None,
+                "Rend. precio": None}
+        if _t in prices_df.columns:
+            _s = prices_df[_t].dropna()
+            _rt = _s.pct_change().dropna()
+            if len(_rt) >= 20:
+                _row["Volatilidad"] = float(_rt.std() * np.sqrt(TRADING_DAYS)) * 100
+                if _bench_r_full is not None:
+                    _j = pd.concat([_rt.rename("a"), _bench_r_full.rename("b")], axis=1,
+                                   join="inner").dropna()
+                    if len(_j) >= 20 and _j["b"].var() > 0:
+                        _row["Beta"] = float(_j["a"].cov(_j["b"]) / _j["b"].var())
+                        _w_beta += _w * _row["Beta"]; _w_cov += _w
+            if len(_s) >= 2:
+                _row["Rend. precio"] = float(_s.iloc[-1] / _s.iloc[0] - 1) * 100
+        _unreal = _val - float(_r["Shares"]) * float(_r["AvgCost"])
+        _real   = _realized.get(_t, {}).get("realized_pnl", 0.0) + _realized.get(_t, {}).get("dividends", 0.0)
+        _row["Ganancia $"] = _unreal + _real
+        _pos_rows.append(_row)
+    if _pos_rows:
+        _pos_df = pd.DataFrame(_pos_rows).sort_values("Peso", ascending=False)
+        _tot_gain = _pos_df["Ganancia $"].sum()
+        _pos_df["Aporte"] = (_pos_df["Ganancia $"] / abs(_tot_gain) * 100) if abs(_tot_gain) > 0.01 else 0.0
+        st.dataframe(
+            _pos_df[["Ticker", "Peso", "Beta", "Volatilidad", "Rend. precio", "Ganancia $", "Aporte"]],
+            column_config={
+                "Ticker": st.column_config.TextColumn("Ticker", width="small"),
+                "Peso": st.column_config.ProgressColumn("Peso", format="%.1f%%", min_value=0,
+                                                        max_value=float(max(_pos_df["Peso"].max(), 1))),
+                "Beta": st.column_config.NumberColumn(f"Beta vs {bench}", format="%.2f"),
+                "Volatilidad": st.column_config.NumberColumn("Volatilidad anual", format="%.0f%%"),
+                "Rend. precio": st.column_config.NumberColumn(
+                    "Rend. del precio", format="%+.1f%%",
+                    help="Cambio del precio del activo en el período mostrado (no tu rendimiento)"),
+                "Ganancia $": st.column_config.NumberColumn(
+                    "Tu ganancia", format="$%+.2f",
+                    help="No realizada + realizada + dividendos de esa posición"),
+                "Aporte": st.column_config.NumberColumn(
+                    "Aporte a la ganancia", format="%+.0f%%",
+                    help="Qué parte de la ganancia total de las posiciones actuales viene de cada una"),
+            },
+            hide_index=True, width="stretch",
+        )
+        if _w_cov > 0:
+            st.caption(f"Beta ponderada de tus posiciones actuales: **{_w_beta / _w_cov:.2f}**. "
+                       "Puede diferir de la beta histórica de arriba, que refleja lo que tuviste "
+                       "en cada momento. Beta y volatilidad se calculan con los precios del período.")
+
     # ── Tabla completa de métricas ────────────────────────────
     section("MÉTRICAS COMPLETAS")
     _ann_note = " *" if ann_est_port else ""
@@ -7449,6 +7809,26 @@ def tab_performance() -> None:
             bench:        f"{bv:{fmt}}",
             "Diferencia": f"{diff:+{fmt}}",
         })
+    _xp, _xb = _extreme_stats(port_returns), _extreme_stats(bench_returns)
+    for label, fmt in [("Mejor día", ".2%"), ("Peor día", ".2%"), ("Mejor mes", ".1%"),
+                       ("Peor mes", ".1%"), ("Meses positivos", ".0%")]:
+        pv, bv = _xp.get(label, float("nan")), _xb.get(label, float("nan"))
+        rows.append({
+            "Métrica":    label,
+            "Portafolio": "—" if pd.isna(pv) else f"{pv:{fmt}}",
+            bench:        "—" if pd.isna(bv) else f"{bv:{fmt}}",
+            "Diferencia": "—" if pd.isna(pv) or pd.isna(bv) else f"{pv - bv:+{fmt}}",
+        })
+    for label, key, fmt in [("Beta", "Beta", ".2f"), ("Alfa anual", "Alpha anual", "+.1%"),
+                            ("Correlación", "Correlación", ".2f"), ("R²", "R²", ".0%"),
+                            ("Tracking error", "Tracking error", ".1%"),
+                            ("Information ratio", "Information ratio", ".2f"),
+                            ("Captura alcista", "Captura alcista", ".0%"),
+                            ("Captura bajista", "Captura bajista", ".0%")]:
+        v = rel.get(key, float("nan")) if rel else float("nan")
+        rows.append({"Métrica": f"{label} (vs {bench})",
+                     "Portafolio": "—" if pd.isna(v) else f"{v:{fmt}}",
+                     bench: "", "Diferencia": ""})
     if ann_est_port:
         rows.append({"Métrica": f"* Proyección basada en {n_days_port} días (<1 año)",
                      "Portafolio": "", bench: "", "Diferencia": ""})
