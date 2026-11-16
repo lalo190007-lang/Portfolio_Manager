@@ -4547,57 +4547,99 @@ def _get_cluster_constraints(tickers: list[str], mu: np.ndarray, vol: np.ndarray
     return constraints, labels
 
 
+def _project_to_bounds(w, lo: np.ndarray, hi: np.ndarray) -> np.ndarray:
+    """Lleva un vector de pesos al conjunto factible: dentro de [lo, hi] y sumando 1."""
+    w = np.clip(np.asarray(w, dtype=float), lo, hi)
+    if w.sum() <= 0:
+        w = np.clip(np.repeat(1.0 / len(w), len(w)), lo, hi)
+    for _ in range(100):
+        diff = 1.0 - w.sum()
+        if abs(diff) < 1e-10:
+            break
+        free = (w < hi - 1e-12) if diff > 0 else (w > lo + 1e-12)
+        if not free.any():
+            break
+        w[free] += diff / free.sum()
+        w = np.clip(w, lo, hi)
+    return w
+
+
 def _run_optimization(mu: np.ndarray, cov: np.ndarray, returns_df: pd.DataFrame,
                       rf: float, strategy: str, max_w: float,
                       extra_constraints: list[dict] | None = None,
-                      bounds: list[tuple] | None = None) -> np.ndarray:
+                      bounds: list[tuple] | None = None,
+                      w_ref: np.ndarray | None = None,
+                      stability: float = 0.0) -> np.ndarray:
+    """
+    w_ref / stability: ancla al portafolio actual. El objetivo se mide relativo a
+    su valor con los pesos actuales y se le suma stability × rotación, de modo
+    que un cambio solo se propone si la mejora lo justifica (con stability=1,
+    mover 10% del portafolio exige ~10% de mejora). Sin ancla el optimizador
+    parte de cero en cada corrida y lo que compró un mes lo vende al siguiente
+    por diferencias mínimas en las estimaciones.
+    """
     n   = len(mu)
-    w0  = np.repeat(1/n, n)
     if bounds is None:
         bounds = [(0.0, max_w)] * n
     eq_sum  = {"type": "eq", "fun": lambda w: np.sum(w) - 1.0}
     constrs = [eq_sum] + (extra_constraints or [])
 
+    # base(w): objetivo clásico de cada estrategia.
+    # anchored(w): el mismo objetivo en unidades fijas (Sharpe, volatilidad, …) que NO
+    # dependen del portafolio actual; `unit` es cuánta mejora exige cada 100% de
+    # rotación con stability=1. Con unidades relativas al portafolio actual el
+    # ajuste se hacía "a plazos": un poco cada mes en la misma dirección.
+    eq_w = np.repeat(1 / n, n)
     if strategy in ("MaxSharpe", "SmartCluster"):
-        # SmartCluster es MaxSharpe con cluster constraints (añadidos externamente)
-        def obj(w):
+        # SmartCluster es MaxSharpe con tope por grupo (restricciones externas)
+        def base(w):
             r, v, _ = _portfolio_stats(w, mu, cov, rf)
             return -(r - rf) / v if v > 1e-9 else 1e9
+        anchored, unit = base, 1.0                       # 10% de rotación ↔ 0.10 de Sharpe
     elif strategy == "MinVar":
-        def obj(w): return float(w @ cov @ w)
+        def base(w): return float(w @ cov @ w)
+        def anchored(w): return float(np.sqrt(w @ cov @ w + 1e-14))
+        unit = 0.25 * float(np.sqrt(eq_w @ cov @ eq_w))  # ↔ 2.5% de la vol. de referencia
     elif strategy == "MaxReturn":
-        def obj(w): return -float(np.dot(w, mu))
+        def base(w): return -float(np.dot(w, mu))
+        anchored, unit = base, 0.25 * max(float(np.mean(np.abs(mu))), 0.02)
     elif strategy == "ERC":
-        def obj(w):
+        def base(w):
             pv = float(w @ cov @ w)
             rc = w * (cov @ w)
             return np.sum((rc - pv / n) ** 2)
-    elif strategy == "MinCVaR":
-        def obj(w):
-            pr = returns_df.values @ w
-            var = np.percentile(pr, 5)
-            tail = pr[pr <= var]
-            return -tail.mean() if len(tail) > 0 else 1e9
+        def anchored(w):                                 # dispersión de aportes al riesgo
+            pv = float(w @ cov @ w)
+            rc = w * (cov @ w) / max(pv, 1e-14)
+            return float(np.sqrt(np.sum((rc - 1 / n) ** 2) + 1e-14))
+        unit = 0.10
     else:
-        return w0
+        return eq_w
 
-    # Warm-start: shift w0 so every asset respects its lower bound
     lo_arr = np.array([b[0] for b in bounds])
     hi_arr = np.array([b[1] for b in bounds])
-    # Ensure w0 is feasible: start from equal weight clamped to bounds
-    w0 = np.clip(w0, lo_arr, hi_arr)
-    w0 /= w0.sum()
+    starts = [_project_to_bounds(eq_w, lo_arr, hi_arr)]
+    obj = base
+    if w_ref is not None and float(np.sum(w_ref)) > 0:
+        ref = np.asarray(w_ref, dtype=float)
+        starts.insert(0, _project_to_bounds(ref, lo_arr, hi_arr))
+        if stability > 0:
+            def obj(w):
+                turnover = 0.5 * np.sum(np.sqrt((w - ref) ** 2 + 1e-10))
+                return anchored(w) + stability * unit * turnover
 
-    res = _sp_minimize(obj, w0, method="SLSQP", bounds=bounds, constraints=constrs,
-                       options={"maxiter": 1000, "ftol": 1e-10})
-    w = res.x if res.success else w0
+    def _feasible(w) -> bool:
+        return all(c["fun"](w) >= -1e-6 for c in constrs if c["type"] == "ineq")
 
-    # Clip using PER-ASSET bounds (NOT hardcoded 0!)
-    w = np.clip(w, lo_arr, hi_arr)
-    total = w.sum()
-    if total > 0:
-        w /= total
-    return w
+    best, best_val = None, np.inf
+    for s0 in starts:
+        res = _sp_minimize(obj, s0, method="SLSQP", bounds=bounds, constraints=constrs,
+                           options={"maxiter": 1000, "ftol": 1e-10})
+        cand = _project_to_bounds(res.x if np.all(np.isfinite(res.x)) else s0, lo_arr, hi_arr)
+        val = obj(cand) + (0.0 if _feasible(cand) else 1e6)
+        if val < best_val:
+            best, best_val = cand, val
+    return best
 
 
 def optimize_to_target_weights(tickers: list[str], returns_df: pd.DataFrame,
@@ -4606,26 +4648,28 @@ def optimize_to_target_weights(tickers: list[str], returns_df: pd.DataFrame,
                                 max_cluster_w: float = 0.40,
                                 locked_tickers: list[str] | None = None,
                                 min_assets: int = 1,
-                                max_assets: int | None = None) -> dict[str, float]:
+                                max_assets: int | None = None,
+                                current_weights: dict | None = None,
+                                stability: float = 0.0) -> dict[str, float]:
     """
     Corre MPT sobre los tickers dados. Retorna {ticker: weight}.
 
-    locked_tickers : activos que NO se pueden reducir a 0
-                     (se les impone peso mínimo = current_weight o 1/2n).
-    min_assets     : número mínimo de activos con peso > 0 en el resultado.
-    max_assets     : número máximo de activos con peso > 0 (two-pass si se activa).
-                     None = sin límite.
-    SmartCluster   : MaxSharpe con restricciones de cluster por correlación.
+    locked_tickers  : nunca bajan de su peso actual (o de un mínimo si son nuevos).
+    min_assets      : los primeros N tickers conservan un peso mínimo.
+    max_assets      : máximo de activos con peso > 0 (dos pasadas). None = sin límite.
+    current_weights : pesos actuales; ancla del optimizador (ver _run_optimization).
+    stability       : 0 = ignora el portafolio actual; mayor = cambia menos.
+    SmartCluster    : MaxSharpe con tope por grupo de activos correlacionados.
     """
     locked_tickers = [t for t in (locked_tickers or []) if t in tickers]
+    cur = current_weights or {}
     rets = returns_df[tickers].dropna(how="all")
     if len(rets) < 30 or len(tickers) < 2:
         eq = 1.0 / len(tickers)
         return {t: eq for t in tickers}
 
-    def _single_pass(tkrs: list[str], rets_df: pd.DataFrame,
-                     locked: list[str]) -> tuple[dict, np.ndarray | None]:
-        """Ejecuta una pasada de optimización y devuelve (result_dict, cluster_labels)."""
+    def _single_pass(tkrs: list[str], rets_df: pd.DataFrame, locked: list[str]):
+        """Una pasada de optimización → (pesos, etiquetas de cluster, tickers de la pasada)."""
         r   = rets_df[tkrs].dropna(how="all")
         mu_ = _robust_mu(r, tkrs)
         cov_= _robust_cov(r, tkrs)
@@ -4633,83 +4677,73 @@ def optimize_to_target_weights(tickers: list[str], returns_df: pd.DataFrame,
         n_  = len(tkrs)
 
         lf   = max(1 / (2 * max(n_, 1)), 0.01)
-        mf   = max(lf, 0.005)
         e_min = min(max(min_assets, 0), n_)
 
         bds = []
         for i_, t_ in enumerate(tkrs):
             if t_ in locked:
-                lo_ = lf
+                # Protegido: su piso es el peso que ya tiene (dentro del optimizador,
+                # no como parche posterior, para que el resto se ajuste coherente)
+                lo_ = cur.get(t_, 0.0) if cur.get(t_, 0.0) > 0 else lf
             elif i_ < e_min:
-                lo_ = mf
+                lo_ = lf
             else:
                 lo_ = 0.0
-            bds.append((lo_, max_w))
+            bds.append((lo_, max(max_w, lo_)))
 
         tlo = sum(b[0] for b in bds)
         if tlo > 0.95:
-            sc_ = 0.90 / tlo
-            bds = [(lo * sc_, hi) for lo, hi in bds]
+            sc_ = 0.95 / tlo
+            bds = [(lo * sc_, max(hi, lo * sc_)) for lo, hi in bds]
 
         extra_ = []
         clabels_ = None
         if strategy == "SmartCluster":
-            cc_, clabels_ = _get_cluster_constraints(
+            _, clabels_ = _get_cluster_constraints(
                 tkrs, mu_, vol_, r, n_clusters=n_clusters, max_cluster_w=max_cluster_w)
-            extra_.extend(cc_)
+            for k in sorted(set(int(x) for x in clabels_)):
+                idx_k = [i for i, lbl in enumerate(clabels_) if int(lbl) == k]
+                # Si los pisos del grupo ya superan el tope, el tope se relaja a ese mínimo
+                limit = max(max_cluster_w, sum(bds[i][0] for i in idx_k) + 0.01)
+                extra_.append({"type": "ineq",
+                               "fun": (lambda w, idxs=idx_k, lim=limit: lim - np.sum(w[idxs]))})
 
+        ref_ = np.array([cur.get(t_, 0.0) for t_ in tkrs]) if cur else None
         w_ = _run_optimization(mu_, cov_, r.fillna(0), rf, strategy, max_w,
-                               bounds=bds, extra_constraints=extra_)
+                               bounds=bds, extra_constraints=extra_,
+                               w_ref=ref_, stability=stability)
         res_ = {t_: float(w_[i_]) for i_, t_ in enumerate(tkrs)}
-
-        # Completar con 0 los tickers del universo completo que no están en esta pasada
         for t_all in tickers:
-            if t_all not in res_:
-                res_[t_all] = 0.0
-
-        return res_, clabels_, mu_, vol_
+            res_.setdefault(t_all, 0.0)
+        return res_, clabels_, tkrs
 
     # ── PASADA 1: universo completo ───────────────────────────
-    result, cluster_labels, mu, vol = _single_pass(tickers, rets, locked_tickers)
+    result, cluster_labels, pass_tickers = _single_pass(tickers, rets, locked_tickers)
+    dropped: list[str] = []
 
     # ── PASADA 2 (si max_assets está activo) ─────────────────
     if max_assets is not None:
-        locked_set  = set(locked_tickers)
-        # Contar activos con peso significativo
-        non_zero    = [t for t in tickers if result.get(t, 0) > 0.005]
-
+        locked_set = set(locked_tickers)
+        non_zero   = [t for t in tickers if result.get(t, 0) > 0.005]
         if len(non_zero) > max_assets:
-            # Siempre conservar locked tickers
-            kept = [t for t in locked_set if t in tickers]
-            remaining_slots = max(0, max_assets - len(kept))
-
-            # Rellenar con los de mayor peso (no locked)
-            non_locked_sorted = sorted(
-                [(t, result[t]) for t in tickers if t not in locked_set],
-                key=lambda x: -x[1],
-            )
-            for t, _ in non_locked_sorted:
-                if remaining_slots <= 0:
-                    break
-                kept.append(t)
-                remaining_slots -= 1
-
-            kept = list(dict.fromkeys(kept))   # dedup preservando orden
-
+            kept = [t for t in tickers if t in locked_set]
+            # Preferencia por lo que ya se tiene: un activo nuevo solo desplaza a uno
+            # actual si su peso óptimo es claramente mayor (evita entrar/salir cada mes)
+            ranked = sorted((t for t in tickers if t not in locked_set),
+                            key=lambda t: -(result[t] + (0.03 if cur.get(t, 0) > 0 else 0.0)))
+            kept += ranked[:max(0, max_assets - len(kept))]
+            kept = [t for t in tickers if t in set(kept)]      # orden original
             if len(kept) >= 2:
-                # Re-optimizar solo con los activos seleccionados
-                result, cluster_labels, mu, vol = _single_pass(kept, rets, locked_tickers)
+                dropped = [t for t in non_zero if t not in kept]
+                result, cluster_labels, pass_tickers = _single_pass(kept, rets, locked_tickers)
 
-    # ── Guardar info de clusters para visualización ───────────
+    # ── Info para visualización / explicación ─────────────────
+    st.session_state["opt_dropped_by_limit"] = dropped
     if cluster_labels is not None:
-        _tkrs_pass = [t for t in tickers if result.get(t, 0) > 0.001]
-        mu_full    = _robust_mu(rets, tickers)
-        vol_full   = np.sqrt(np.diag(
-            _robust_cov(rets, tickers)))
+        mu_full  = _robust_mu(rets, tickers)
+        vol_full = np.sqrt(np.diag(_robust_cov(rets, tickers)))
         st.session_state["smart_cluster_labels"] = {
-            t: int(cluster_labels[i]) for i, t in enumerate(_tkrs_pass)
-            if i < len(cluster_labels)
-        }
+            t: int(cluster_labels[i]) for i, t in enumerate(pass_tickers)}
         st.session_state["smart_cluster_mu"]  = {t: float(mu_full[i])  for i, t in enumerate(tickers)}
         st.session_state["smart_cluster_vol"] = {t: float(vol_full[i]) for i, t in enumerate(tickers)}
 
@@ -4915,102 +4949,143 @@ def _build_rebalance_explanation(
     strategy: str,
     locked: list,
     min_assets: int,
+    max_w: float | None = None,
+    stability: float = 0.0,
+    dropped: list | None = None,
 ) -> str:
     """
-    Genera una explicación estructurada basada en reglas de por qué
-    el optimizador asignó esos pesos. Sin IA, siempre disponible.
+    Explica cada peso con la razón que realmente lo movió. Cada frase es
+    coherente con la dirección del cambio: si un activo baja, se dice qué lo
+    hizo bajar y, aparte, qué tenía a favor (antes se listaban atributos sueltos
+    y salían frases contradictorias como "diversificador eficiente; peso residual").
     """
     n = len(valid_tickers)
+    dropped = set(dropped or [])
     vol_arr = np.sqrt(np.diag(cov_arr))
-    corr    = cov_arr / np.outer(vol_arr, vol_arr)
-    corr    = np.clip(corr, -1, 1)
-
-    lines = []
-    lines.append(f"**Estrategia: {strategy}**\n")
-
-    # Portafolio resultante
     w_arr   = np.array([opt_weights.get(t, 0) for t in valid_tickers])
     port_r  = float(np.dot(w_arr, mu_arr))
     port_v  = float(np.sqrt(w_arr @ cov_arr @ w_arr))
-    port_sh = (port_r - rf) / port_v if port_v > 0 else 0
+    port_sh = (port_r - rf) / port_v if port_v > 0 else 0.0
+    cov_w   = cov_arr @ w_arr                      # covarianza de cada activo con el portafolio
+    floor_w = max(1 / (2 * max(n, 1)), 0.01)
+    turnover = 0.5 * sum(abs(opt_weights.get(t, 0) - current_weights.get(t, 0))
+                         for t in set(opt_weights) | set(current_weights))
+    locked_total = sum(opt_weights.get(t, 0) for t in locked)
+    mu_rank = {t: r for r, t in enumerate(sorted(valid_tickers, key=lambda t: -mu_arr[valid_tickers.index(t)]), 1)}
 
-    lines.append(
-        f"El portafolio resultante tiene un **retorno esperado de {port_r:.1%}** "
-        f"con una **volatilidad de {port_v:.1%}** y un **Sharpe de {port_sh:.2f}**.\n"
-    )
+    lines = [
+        f"**Resultado:** retorno esperado **{port_r:.1%}**, volatilidad **{port_v:.1%}**, "
+        f"Sharpe **{port_sh:.2f}**. Cambio total propuesto: **{turnover:.0%}** del portafolio.\n",
+    ]
+    if stability > 0:
+        lines.append("El optimizador parte de lo que ya tienes: solo propone un cambio cuando la "
+                     "mejora lo justifica, así no compra un mes lo que vende al siguiente.\n")
+    else:
+        lines.append("Modo **Libre**: se ignora tu portafolio actual y se calcula el ideal desde cero, "
+                     "por eso los cambios pueden ser grandes y variar de un mes a otro.\n")
+    if locked and locked_total > 0:
+        lines.append(f"🔒 Los protegidos (**{', '.join(locked)}**) ocupan **{locked_total:.0%}** y no "
+                     f"pueden bajar; el resto del portafolio se reparte en el {1 - locked_total:.0%} "
+                     "restante, por eso proteger un activo puede reducir el peso de otros.\n")
 
-    # Explicación por activo
-    lines.append("### Por qué cada activo recibió ese peso:\n")
+    lines.append("### Por qué cada activo queda con ese peso\n")
 
-    for i, t in enumerate(valid_tickers):
-        new_w = opt_weights.get(t, 0)
-        old_w = current_weights.get(t, 0)
+    def _detail(i: int) -> tuple[float, float, float, float]:
+        vol_t = float(vol_arr[i])
+        sh_t  = (float(mu_arr[i]) - rf) / vol_t if vol_t > 0 else 0.0
+        rho   = float(cov_w[i] / (vol_t * port_v)) if vol_t > 0 and port_v > 0 else 0.0
+        return float(mu_arr[i]), vol_t, sh_t, max(-1.0, min(1.0, rho))
+
+    order = sorted(range(n), key=lambda i: -abs(opt_weights.get(valid_tickers[i], 0)
+                                               - current_weights.get(valid_tickers[i], 0)))
+    for i in order:
+        t = valid_tickers[i]
+        new_w, old_w = opt_weights.get(t, 0.0), current_weights.get(t, 0.0)
         delta = new_w - old_w
-        mu_t  = mu_arr[i]
-        vol_t = vol_arr[i]
-        sh_t  = (mu_t - rf) / vol_t if vol_t > 0 else 0
+        mu_t, vol_t, sh_t, rho = _detail(i)
+        up, down = delta > 0.01, delta < -0.01
+        diversifies = rho < 0.35
 
-        # Correlación promedio con los demás
-        others = [j for j in range(n) if j != i and w_arr[j] > 0.001]
-        avg_corr = float(np.mean([corr[i,j] for j in others])) if others else 0.0
-
-        reasons = []
-
-        if t in locked:
-            reasons.append(f"protegido de venta (locked) con peso mínimo garantizado")
-
-        if strategy == "MinVar":
-            if vol_t < float(vol_arr.mean()):
-                reasons.append(f"baja volatilidad propia ({vol_t:.1%} vs media {vol_arr.mean():.1%})")
-            if avg_corr < 0.3:
-                reasons.append(f"baja correlación con el resto ({avg_corr:.2f}) — mejora la diversificación")
-            elif avg_corr > 0.6:
-                reasons.append(f"alta correlación con el portafolio ({avg_corr:.2f}) — reduce su peso")
-
+        # ── Restricciones que mandan sobre cualquier otra razón ──
+        if t in dropped:
+            why = ("Sale por el **límite de posiciones** que fijaste: su peso óptimo fue de los "
+                   "más bajos. No es una señal de que sea mala posición; sube el límite o "
+                   "protégela si quieres conservarla.")
+        elif t in locked and not up:
+            why = "Protegida: se mantiene en su peso actual."
+        elif max_w is not None and new_w >= max_w - 0.003 and up:
+            why = (f"Sube hasta el **tope de {max_w:.0%}** por activo que fijaste; sin ese tope "
+                   "tendría más peso.")
         elif strategy in ("SmartCluster", "MaxSharpe"):
-            if sh_t > port_sh:
-                reasons.append(f"Sharpe individual alto ({sh_t:.2f}) — supera el portafolio")
-            if avg_corr < 0.35:
-                reasons.append(f"baja correlación con el resto ({avg_corr:.2f}) — diversificador eficiente")
-            if mu_t > float(mu_arr.mean()):
-                reasons.append(f"retorno esperado por encima del promedio ({mu_t:.1%} vs {mu_arr.mean():.1%})")
-
+            edge = sh_t - rho * port_sh        # >0 → aporta más retorno que el riesgo que añade
+            if up:
+                why = (f"Sube porque aporta más retorno del que añade en riesgo: Sharpe propio "
+                       f"{sh_t:.2f} y correlación {rho:.2f} con el resto del portafolio.")
+            elif down:
+                if edge < 0:
+                    why = (f"Baja porque su retorno esperado ({mu_t:.0%}) no compensa el riesgo que "
+                           f"añade (volatilidad {vol_t:.0%}, Sharpe propio {sh_t:.2f} frente a "
+                           f"{port_sh:.2f} del portafolio).")
+                    if diversifies:
+                        why += (f" A su favor: baja correlación con el resto ({rho:.2f}), pero "
+                                "diversificar no alcanza si el retorno esperado es bajo.")
+                else:
+                    why = ("Baja por los límites (tope por activo o por grupo, o el espacio que "
+                           "ocupan los protegidos), no porque sea mala posición.")
+            else:
+                why = ("Se mantiene: cambiar su peso mejoraría muy poco el portafolio."
+                       if stability > 0 else "Su peso actual ya está cerca del óptimo.")
+        elif strategy == "MinVar":
+            adds_risk = rho * vol_t > port_v
+            if up:
+                why = (f"Sube porque reduce el riesgo total: volatilidad {vol_t:.0%} y correlación "
+                       f"{rho:.2f} con el resto.")
+            elif down:
+                why = (f"Baja porque añade riesgo al conjunto: volatilidad {vol_t:.0%} "
+                       f"(el portafolio queda en {port_v:.0%}) y correlación {rho:.2f}."
+                       if adds_risk else
+                       "Baja para dar espacio a activos que reducen más el riesgo.")
+                if diversifies and adds_risk:
+                    why += " Su baja correlación ayuda, pero su volatilidad pesa más."
+            else:
+                why = "Se mantiene: moverla casi no cambia el riesgo del portafolio."
         elif strategy == "ERC":
-            target_risk = 1.0 / n
-            if vol_t > float(vol_arr.mean()):
-                reasons.append(f"volatilidad alta ({vol_t:.1%}) — ERC reduce su peso para igualar aportes al riesgo")
+            if up:
+                why = (f"Sube: con volatilidad {vol_t:.0%} aportaba menos riesgo que su parte "
+                       "y se le da más peso para igualar.")
+            elif down:
+                why = (f"Baja: con volatilidad {vol_t:.0%} aportaba más riesgo que los demás.")
             else:
-                reasons.append(f"volatilidad baja ({vol_t:.1%}) — ERC le da más peso para equilibrar")
-
-        elif strategy == "MaxReturn":
-            if mu_t > float(mu_arr.mean()):
-                reasons.append(f"mayor retorno esperado del grupo ({mu_t:.1%})")
+                why = "Se mantiene: su aporte al riesgo ya está equilibrado."
+        else:   # MaxReturn
+            if up:
+                why = f"Sube: su retorno esperado ({mu_t:.0%}) es de los más altos (#{mu_rank[t]} de {n})."
+            elif down:
+                why = f"Baja: su retorno esperado ({mu_t:.0%}) es de los más bajos (#{mu_rank[t]} de {n})."
             else:
-                reasons.append(f"retorno por debajo del promedio ({mu_t:.1%})")
+                why = "Se mantiene."
 
-        if new_w < 0.005 and t not in locked:
-            reasons.append("peso residual — el optimizador no encontró beneficio marginal en esta posición")
+        if (min_assets > 0 and old_w > 0 and down and t not in dropped
+                and new_w <= floor_w + 0.003):
+            why += (f" Queda en el mínimo ({new_w:.1%}) porque activaste *Conservar todas mis "
+                    "posiciones*; sin eso saldría del portafolio.")
 
-        delta_str = f"{delta:+.1%}" if abs(delta) > 0.005 else "sin cambio"
-        reason_str = "; ".join(reasons) if reasons else "distribución residual del optimizador"
+        if old_w <= 0.0005 and new_w > 0.005:
+            tag = "🆕"
+        elif new_w <= 0.005 and old_w > 0.0005:
+            tag = "⛔"
+        else:
+            tag = "🟢" if up else ("🔴" if down else "⚪")
+        change = f"{delta * 100:+.1f} pts" if abs(delta) > 0.005 else "sin cambio"
+        lines.append(f"{tag} **{t}** — {old_w:.1%} → **{new_w:.1%}** ({change})\n\n"
+                     f"&nbsp;&nbsp;&nbsp;{why}\n")
 
-        sign = "🟢" if delta > 0.01 else ("🔴" if delta < -0.01 else "⚪")
-        lines.append(
-            f"{sign} **{t}** — {new_w:.1%} (antes {old_w:.1%}, {delta_str})\n"
-            f"  → {reason_str}\n"
-        )
-
-    # Advertencias
-    lines.append("### Consideraciones importantes:\n")
-    if min_assets > 1:
-        lines.append(f"- Se garantizó un mínimo de **{min_assets} posiciones** con peso > 0.")
-    if locked:
-        lines.append(f"- Los activos **{', '.join(locked)}** están protegidos de venta.")
-    high_vol = [valid_tickers[i] for i in range(n) if vol_arr[i] > 0.5]
+    lines.append("### Ten en cuenta\n")
+    lines.append("- Los retornos y riesgos esperados se estiman con ~3 años de historia y cambian "
+                 "un poco cada mes; son una guía, no una predicción.")
+    high_vol = [valid_tickers[i] for i in range(n) if vol_arr[i] > 0.5 and w_arr[i] > 0.005]
     if high_vol:
-        lines.append(f"- Activos con alta volatilidad (>50% anual): **{', '.join(high_vol)}**. "
-                     f"Considera si el riesgo es apropiado para ti.")
-
+        lines.append(f"- Activos con volatilidad alta (>50% anual): **{', '.join(high_vol)}**.")
     return "\n".join(lines)
 
 
@@ -5053,6 +5128,8 @@ _REB_VIEWS   = ["Rebalancear", "Buscar ideas"]
 _REB_SOURCES = ["Mis pesos objetivo", "Optimizador"]
 _REB_IDEAS   = ["Sugerencias de swaps", "Descubrir activos"]
 _REB_MODES   = ["Comprar y vender", "Solo comprar"]
+
+_STABILITY_LEVELS = {"Poco": 2.0, "Moderado": 1.0, "Libre": 0.0}
 
 _STRATEGY_INFO = {
     "SmartCluster": ("Equilibrado (SmartCluster)",
@@ -5259,6 +5336,7 @@ def _run_portfolio_optimization(
     strategy: str, max_w: float, locked: list[str], min_assets: int,
     max_assets: int | None, max_new: int | None,
     n_clusters: int, max_cluster_w: float, use_tech: bool, tech_min_score: int,
+    stability: float = 1.0,
 ) -> bool:
     """Corre el optimizador y deja el resultado en session_state. True si tuvo éxito."""
     for _k in ["opt_stats", "opt_frontier", "opt_weights_generated", "opt_cov",
@@ -5266,6 +5344,7 @@ def _run_portfolio_optimization(
                "ai_rebalance_explanation", "opt_tech_report", "opt_notes"]:
         st.session_state.pop(_k, None)
     notes: list[str] = []
+    cur_w, _ = _current_weights(hdf, fetch_live_prices(tuple(sorted(hdf["Ticker"].tolist()))))
 
     end_h   = _today_dt()
     start_h = end_h - timedelta(days=365 * 3)
@@ -5322,7 +5401,8 @@ def _run_portfolio_optimization(
         with st.spinner("Eligiendo los mejores candidatos nuevos…"):
             pre = optimize_to_target_weights(
                 valid, ret_df, rf_rate, strategy, max_w, n_clusters=n_clusters,
-                max_cluster_w=max_cluster_w, locked_tickers=locked, min_assets=2, max_assets=None)
+                max_cluster_w=max_cluster_w, locked_tickers=locked, min_assets=2, max_assets=None,
+                current_weights=cur_w, stability=stability)
         ranked = sorted(extra_in, key=lambda t: -pre.get(t, 0))
         drop = set(ranked[max_new:])
         if drop:
@@ -5335,20 +5415,8 @@ def _run_portfolio_optimization(
         w = optimize_to_target_weights(
             valid, ret_df, rf_rate, strategy, max_w, n_clusters=n_clusters,
             max_cluster_w=max_cluster_w, locked_tickers=locked,
-            min_assets=min(min_assets, len(valid)), max_assets=max_assets)
-
-    # ── Protegidos: nunca por debajo de su peso actual ────────
-    if locked:
-        cur_w, _ = _current_weights(hdf, fetch_live_prices(tuple(sorted(hdf["Ticker"].tolist()))))
-        locked_w = {t: max(w.get(t, 0.0), cur_w.get(t, 0.0)) for t in locked if t in w}
-        L = sum(locked_w.values())
-        if L >= 1.0:
-            w = {t: locked_w.get(t, 0.0) / L for t in w}
-        else:
-            free = {t: v for t, v in w.items() if t not in locked_w}
-            F = sum(free.values())
-            scale = (1.0 - L) / F if F > 0 else 0.0
-            w = {**{t: v * scale for t, v in free.items()}, **locked_w}
+            min_assets=min(min_assets, len(valid)), max_assets=max_assets,
+            current_weights=cur_w, stability=stability)
 
     mu_arr  = _robust_mu(ret_df, valid)
     cov_arr = _robust_cov(ret_df, valid)
@@ -5367,6 +5435,11 @@ def _run_portfolio_optimization(
         "opt_vol_assets":        dict(zip(valid, np.sqrt(np.diag(cov_arr)))),
         "opt_universe_used":     sorted(universe),
         "opt_notes":             notes,
+        "opt_cur_w":             dict(cur_w),
+        "opt_max_w_used":        float(max_w),
+        "opt_stability_used":    float(stability),
+        "opt_turnover":          0.5 * sum(abs(w.get(t, 0) - cur_w.get(t, 0))
+                                           for t in set(w) | set(cur_w)),
     })
     return True
 
@@ -5401,6 +5474,13 @@ def _reb_optimizer_panel(hdf: pd.DataFrame, bench: str, rf_rate: float) -> dict 
             locked = st.multiselect(
                 "🔒 No vender estos activos", options=universe, key="opt_locked",
                 help="El optimizador nunca los dejará por debajo de su peso actual.")
+            stab_lbl = st.radio(
+                "¿Cuánto puede cambiar mi portafolio?", list(_STABILITY_LEVELS),
+                key="opt_stability", horizontal=True,
+                help="Poco / Moderado: parte de lo que ya tienes y solo propone cambios que "
+                     "valgan la pena, así las recomendaciones no se contradicen de un mes a otro. "
+                     "Libre: ignora tu portafolio y calcula el ideal desde cero.")
+            stability = _STABILITY_LEVELS[stab_lbl]
         st.markdown(
             f"<div style='font-family:DM Mono,monospace;font-size:0.74rem;color:#8e8e93;'>"
             f"Universo ({n} activos): <span style='color:#d1d1d6;'>{' · '.join(held)}</span>"
@@ -5467,7 +5547,8 @@ def _reb_optimizer_panel(hdf: pd.DataFrame, bench: str, rf_rate: float) -> dict 
     if run:
         _run_portfolio_optimization(
             hdf, universe, extra, bench, rf_rate, strategy, max_w, list(locked),
-            min_assets, max_assets, max_new, n_clusters, max_cluster_w, use_tech, tech_min)
+            min_assets, max_assets, max_new, n_clusters, max_cluster_w, use_tech, tech_min,
+            stability=stability)
 
     w = st.session_state.get("opt_weights_generated")
     if not w:
@@ -5501,7 +5582,12 @@ def _render_optimizer_summary(hdf: pd.DataFrame, rf_rate: float) -> None:
     with k2: kpi_card("Volatilidad", f"{opt_vol:.1%}", "anual", accent="#ffd60a")
     with k3: kpi_card("Sharpe", f"{opt_sharpe:.2f}", "retorno por unidad de riesgo",
                       accent="#0a84ff")
-    with k4: kpi_card("Posiciones", f"{n_pos}", _STRATEGY_INFO.get(strat, (strat, ""))[0])
+    with k4: kpi_card("Cambio propuesto", f"{st.session_state.get('opt_turnover', 0):.0%}",
+                      f"del portafolio · {n_pos} posiciones")
+    dropped = st.session_state.get("opt_dropped_by_limit", [])
+    if dropped:
+        st.caption("✂️ Fuera por el límite de posiciones: **" + ", ".join(dropped) + "**. "
+                   "Sube el límite o protégelas si quieres conservarlas.")
 
     tech_rep = st.session_state.get("opt_tech_report", [])
     if tech_rep:
@@ -5579,7 +5665,10 @@ def _render_optimizer_summary(hdf: pd.DataFrame, rf_rate: float) -> None:
                 st.markdown(_build_rebalance_explanation(
                     valid_tickers=valid_t, opt_weights=opt_w, current_weights=cur_w,
                     mu_arr=np.array([mu_d.get(t, 0) for t in valid_t]), cov_arr=cov,
-                    rf=rf_rate, strategy=strat, locked=locked, min_assets=min_used))
+                    rf=rf_rate, strategy=strat, locked=locked, min_assets=min_used,
+                    max_w=st.session_state.get("opt_max_w_used"),
+                    stability=st.session_state.get("opt_stability_used", 0.0),
+                    dropped=dropped))
         with t_ai:
             ai_key = "ai_rebalance_explanation"
             gen = st.button("✨ Generar con IA", type="primary", key="gen_reb_ai")
@@ -5611,6 +5700,10 @@ def tab_rebalance() -> None:
         cur = [t.strip().upper() for t in st.session_state.get("opt_extra", "").split(",")
                if t.strip()]
         st.session_state["opt_extra"]  = ", ".join(dict.fromkeys(cur + list(pend)))
+        st.session_state["reb_view"]   = _REB_VIEWS[0]
+        st.session_state["reb_source"] = _REB_SOURCES[1]
+
+    if st.session_state.pop("_reb_goto_opt", False):
         st.session_state["reb_view"]   = _REB_VIEWS[0]
         st.session_state["reb_source"] = _REB_SOURCES[1]
 
@@ -6556,7 +6649,7 @@ def _score_color(s: int) -> str:
 
 def _render_candidate_card(d: dict, idx: int) -> None:
     """Renderiza una tarjeta de candidato con análisis completo."""
-    is_selected = st.session_state.get("discovery_selected", set())
+    is_selected = set(_opt_extra_list())
     selected    = d["ticker"] in is_selected
     border_c    = "#30d158" if selected else "rgba(255,255,255,0.07)"
     score_c     = _score_color(d["score_total"])
@@ -6722,6 +6815,41 @@ def _render_candidate_card(d: dict, idx: int) -> None:
             )
 
 
+def _opt_extra_list() -> list[str]:
+    """Tickers en 'Activos adicionales a considerar' del Optimizador."""
+    return list(dict.fromkeys(
+        t.strip().upper() for t in str(st.session_state.get("opt_extra", "")).split(",") if t.strip()))
+
+
+def _opt_extra_set(tickers: list[str]) -> None:
+    # El campo de texto no está dibujado en la vista de ideas, así que se puede
+    # escribir su valor directamente; aparece ya lleno al abrir el Optimizador.
+    st.session_state["opt_extra"] = ", ".join(dict.fromkeys(tickers))
+
+
+def _render_opt_extra_bar(key: str) -> None:
+    """Muestra qué candidatos ya están en el Optimizador y un botón para ir a él."""
+    extra = _opt_extra_list()
+    c1, c2 = st.columns([3, 1], vertical_alignment="center")
+    with c1:
+        if extra:
+            chips = " ".join(
+                f"<span style='background:rgba(10,132,255,0.15);border:1px solid rgba(10,132,255,0.4);"
+                f"border-radius:20px;padding:3px 12px;font-family:DM Mono,monospace;font-weight:700;"
+                f"font-size:0.78rem;color:#0a84ff;'>{t}</span>" for t in extra)
+            st.markdown(f"<div style='line-height:2.1;'><span style='color:#8e8e93;font-size:0.8rem;'>"
+                        f"Ya en el Optimizador ({len(extra)}):</span> {chips}</div>",
+                        unsafe_allow_html=True)
+        else:
+            st.caption("Usa **➕ Agregar al optimizador** en las tarjetas: los activos quedan "
+                       "cargados automáticamente en *Activos adicionales a considerar*.")
+    with c2:
+        if st.button("🧠 Ir al Optimizador →", key=f"goto_opt_{key}", width="stretch",
+                     type="primary" if extra else "secondary"):
+            st.session_state["_reb_goto_opt"] = True
+            st.rerun()
+
+
 def _render_discovery_tab() -> None:
     section("DESCUBRIMIENTO DE ACTIVOS")
     st.caption(
@@ -6815,8 +6943,6 @@ def _render_discovery_tab() -> None:
                 st.session_state["disc_w_fund"]     = w_fund
                 st.session_state["disc_w_an"]       = w_an
                 st.session_state["disc_w_hist"]     = w_hist
-                if "discovery_selected" not in st.session_state:
-                    st.session_state["discovery_selected"] = set()
 
             results = st.session_state.get("disc_results", [])
             if not results:
@@ -6867,70 +6993,24 @@ def _render_discovery_tab() -> None:
             st.markdown("<br>", unsafe_allow_html=True)
 
             # ── Instrucción de selección ──────────────────────
-            st.info(
-                "👇 Revisa cada tarjeta y **selecciona** los activos que quieres "
-                "añadir a tu universo de optimización. Luego usa el botón al final."
-            )
+            _render_opt_extra_bar("disc_top")
 
             # ── Tarjetas detalladas ───────────────────────────
             for i, d in enumerate(results):
                 _render_candidate_card(d, i)
 
-                # Botón de selección debajo de cada tarjeta
-                sel_set = st.session_state.get("discovery_selected", set())
-                is_sel  = d["ticker"] in sel_set
-                btn_label = f"✅ Seleccionado — {d['ticker']}" if is_sel else f"➕ Seleccionar {d['ticker']}"
-                btn_type  = "primary" if is_sel else "secondary"
+                # Seleccionar = agregar de una vez a "Activos adicionales" del Optimizador
+                is_sel = d["ticker"] in _opt_extra_list()
+                btn_label = (f"✅ En el optimizador — quitar {d['ticker']}" if is_sel
+                             else f"➕ Agregar {d['ticker']} al optimizador")
                 if st.button(btn_label, key=f"sel_{d['ticker']}_{i}",
-                             width="stretch", type=btn_type):
-                    if is_sel:
-                        sel_set.discard(d["ticker"])
-                    else:
-                        sel_set.add(d["ticker"])
-                    st.session_state["discovery_selected"] = sel_set
+                             width="stretch", type="primary" if is_sel else "secondary"):
+                    _opt_extra_set([t for t in _opt_extra_list() if t != d["ticker"]] if is_sel
+                                   else _opt_extra_list() + [d["ticker"]])
                     st.rerun()
                 st.markdown("<br>", unsafe_allow_html=True)
 
-            # ── Panel de acción: llevar a optimizador ─────────
-            sel_set = st.session_state.get("discovery_selected", set())
-            if sel_set:
-                st.markdown("---")
-                section("ACTIVOS SELECCIONADOS")
-                st.markdown(
-                    " &nbsp; ".join(
-                        f'<span style="background:rgba(10,132,255,0.15); border:1px solid '
-                        f'rgba(10,132,255,0.4); border-radius:20px; padding:4px 14px; '
-                        f'font-family:var(--mono); font-weight:700; color:#0a84ff;">{t}</span>'
-                        for t in sorted(sel_set)
-                    ),
-                    unsafe_allow_html=True,
-                )
-                st.markdown("<br>", unsafe_allow_html=True)
-
-                hdf_now   = holdings_df()
-                held_now  = hdf_now["Ticker"].tolist() if not hdf_now.empty else []
-                merged    = list(dict.fromkeys(held_now + list(sel_set)))
-
-                st.markdown(
-                    f"Al llevarlos al optimizador, el universo quedará: "
-                    f"**{len(held_now)} actuales + {len(sel_set)} nuevos = {len(merged)} activos**"
-                )
-
-                cc1, cc2 = st.columns(2)
-                with cc1:
-                    if st.button("🧠 Llevar al Optimizador",
-                                 type="primary", width="stretch",
-                                 key="disc_to_opt"):
-                        st.session_state["_pending_opt_extra"] = sorted(sel_set)
-                        st.session_state["_flash"] = (
-                            f"✅ {', '.join(sorted(sel_set))} añadidos al universo de "
-                            "🧠 Optimizador.")
-                        st.rerun()
-                with cc2:
-                    if st.button("🗑️ Limpiar selección", type="secondary",
-                                 width="stretch", key="disc_clear"):
-                        st.session_state["discovery_selected"] = set()
-                        st.rerun()
+            _render_opt_extra_bar("disc")
         else:
             st.info(
                 "Configura el análisis en el panel izquierdo y presiona "
@@ -10463,7 +10543,7 @@ _KEEP_WIDGETS = {
     "reb_mode": "Comprar y vender", "reb_cap": 0.0, "reb_comm": 0.0,
     "reb_min": 10.0, "reb_drift": 0,
     "opt_strategy": "SmartCluster", "opt_maxw": 25, "opt_extra": "", "opt_locked": [],
-    "opt_keep_all": True, "opt_limit_n": False,
+    "opt_keep_all": True, "opt_limit_n": False, "opt_stability": "Moderado",
 }
 
 
