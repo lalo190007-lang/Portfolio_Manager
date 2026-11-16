@@ -577,341 +577,335 @@ def fetch_tbill_rate() -> tuple[float, str]:
 # ─────────────────────────────────────────────────────────────
 st.markdown("""
 <style>
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700&family=DM+Mono:wght@400;500&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600;9..144,700&family=Instrument+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap');
 
 /* ══════════════════════════════════════════════════════════
-   DESIGN TOKENS  —  Apple Dark Mode palette
+   SISTEMA DE DISEÑO — "Tinta y papel"
+   Fondo tinta cálido, texto hueso, líneas finas. El color se
+   reserva para el significado: jade = gana, terracota = pierde,
+   talavera = dato, maíz = acento / interacción.
    ══════════════════════════════════════════════════════════ */
 :root {
-    --bg:        #000000;
-    --surface:   #0d0d0d;
-    --card:      #1c1c1e;
-    --card-hi:   #2c2c2e;
-    --border:    rgba(255,255,255,0.08);
-    --border-hi: rgba(255,255,255,0.16);
-    --accent:    #0a84ff;
-    --green:     #30d158;
-    --red:       #ff453a;
-    --amber:     #ffd60a;
-    --purple:    #bf5af2;
-    --muted:     #8e8e93;
-    --muted-2:   #48484a;
-    --text:      #ffffff;
-    --text-2:    rgba(255,255,255,0.55);
-    --text-dim:  rgba(255,255,255,0.35);
-    --mono:      'DM Mono', monospace;
-    --radius-sm: 10px;
-    --radius:    16px;
-    --radius-lg: 22px;
-    --shadow:    0 4px 24px rgba(0,0,0,0.5);
-    --shadow-lg: 0 12px 48px rgba(0,0,0,0.6);
+    --bg:        #0c0e0d;
+    --surface:   #101312;
+    --card:      #141716;
+    --card-hi:   #1c201e;
+    --border:    rgba(236,232,223,0.09);
+    --border-hi: rgba(236,232,223,0.22);
+    --accent:    #e3b23c;
+    --accent-ink:#1a1405;
+    --green:     #3fbf8f;
+    --red:       #e2674a;
+    --blue:      #6f9bd8;
+    --amber:     #e3b23c;
+    --purple:    #b59cf0;
+    --muted:     #8f8b82;
+    --muted-2:   #4a4844;
+    --text:      #f2efe8;
+    --text-2:    #b4b0a6;
+    --text-dim:  #6b6861;
+    --serif:     'Fraunces', 'Iowan Old Style', Georgia, serif;
+    --sans:      'Instrument Sans', -apple-system, 'Segoe UI', sans-serif;
+    --mono:      'IBM Plex Mono', 'SFMono-Regular', Consolas, monospace;
+    --radius-sm: 6px;
+    --radius:    10px;
+    --radius-lg: 14px;
+    --shadow:    0 1px 0 rgba(236,232,223,0.03) inset, 0 10px 30px rgba(0,0,0,0.35);
 }
 
 /* ── Base ─────────────────────────────────────────────────── */
-html, body, [class*="css"] {
-    font-family: 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif;
-    color: var(--text);
+html, body, [class*="css"], .stApp, .stMarkdown, button, input, textarea, label {
+    font-family: var(--sans);
     -webkit-font-smoothing: antialiased;
 }
-.stApp { background: var(--bg); }
+.stApp {
+    color: var(--text);
+    background:
+        radial-gradient(1100px 520px at 88% -8%, rgba(227,178,60,0.055), transparent 62%),
+        radial-gradient(900px 480px at -6% 4%, rgba(111,155,216,0.045), transparent 60%),
+        var(--bg);
+}
+[data-testid="stHeader"] { background: transparent; }
+[data-testid="stMainBlockContainer"], .block-container { padding-top: 2.2rem; max-width: 1380px; }
+h1, h2, h3, h4 { font-family: var(--serif); font-weight: 500; letter-spacing: -0.01em; color: var(--text); }
+h3 { font-size: 1.25rem; }
+[data-testid="stCaptionContainer"], .stCaption { color: var(--muted) !important; }
+a { color: var(--accent); }
+code { font-family: var(--mono); color: var(--accent); background: rgba(227,178,60,0.08);
+       border-radius: 4px; }
+::selection { background: rgba(227,178,60,0.3); }
+
+/* ── Cabecera de página (masthead editorial) ──────────────── */
+.pm-masthead {
+    display: flex; justify-content: space-between; align-items: flex-end; gap: 16px;
+    flex-wrap: wrap; padding-bottom: 14px; margin-bottom: 16px;
+    border-bottom: 1px solid var(--border-hi); position: relative;
+}
+.pm-masthead::after {
+    content: ''; position: absolute; left: 0; bottom: -1px; width: 56px; height: 2px;
+    background: var(--accent);
+}
+.pm-kicker {
+    font-family: var(--mono); font-size: 0.64rem; font-weight: 500; letter-spacing: 0.22em;
+    text-transform: uppercase; color: var(--accent); margin-bottom: 4px;
+}
+.pm-title {
+    font-family: var(--serif); font-size: 2.35rem; font-weight: 500; line-height: 1;
+    letter-spacing: -0.02em; color: var(--text); font-variation-settings: 'opsz' 144;
+}
+.pm-date {
+    font-family: var(--mono); font-size: 0.7rem; letter-spacing: 0.08em; text-transform: uppercase;
+    color: var(--muted); text-align: right; line-height: 1.6;
+}
+.pm-date b { color: var(--text-2); font-weight: 500; }
+@media (max-width: 640px) {
+    .pm-title { font-size: 1.9rem; }
+    .pm-date { text-align: left; }
+}
 
 /* ── Sidebar ──────────────────────────────────────────────── */
 [data-testid="stSidebar"] {
     background: var(--surface);
     border-right: 1px solid var(--border);
 }
+[data-testid="stSidebarNav"]::before {
+    content: 'Portfolio Manager';
+    display: block; padding: 2px 1.25rem 2px;
+    font-family: var(--serif); font-size: 1.32rem; font-weight: 500; letter-spacing: -0.01em;
+    color: var(--text); font-variation-settings: 'opsz' 144;
+}
+[data-testid="stSidebarNav"]::after {
+    content: 'Cuaderno de inversión';
+    display: block; padding: 0 1.25rem 14px; margin-bottom: 4px;
+    font-family: var(--mono); font-size: 0.58rem; letter-spacing: 0.2em; text-transform: uppercase;
+    color: var(--accent); order: -1;
+}
+[data-testid="stSidebarNav"] { display: flex; flex-direction: column; }
+[data-testid="stSidebarNav"]::before { order: -2; }
+[data-testid="stSidebarNav"] > * { order: 0; }
+[data-testid="stNavSectionHeader"], [data-testid="stSidebarNavSeparator"] + div header {
+    font-family: var(--mono) !important; font-size: 0.6rem !important; font-weight: 500 !important;
+    letter-spacing: 0.2em !important; text-transform: uppercase !important; color: var(--text-dim) !important;
+}
+[data-testid="stSidebarNavLink"] {
+    border-radius: var(--radius-sm) !important; border-left: 2px solid transparent;
+    transition: background .15s ease, border-color .15s ease;
+}
+[data-testid="stSidebarNavLink"] span { font-size: 0.9rem; color: var(--text-2); }
+[data-testid="stSidebarNavLink"]:hover { background: rgba(236,232,223,0.04) !important; }
+[data-testid="stSidebarNavLink"][aria-current="page"] {
+    background: rgba(227,178,60,0.09) !important; border-left-color: var(--accent);
+}
+[data-testid="stSidebarNavLink"][aria-current="page"] span { color: var(--text); font-weight: 600; }
 [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p {
-    font-size: 0.82rem;
-    line-height: 1.65;
-    color: var(--text-2);
+    font-size: 0.82rem; line-height: 1.65; color: var(--text-2);
 }
 
-/* ── Tabs — iOS Segment Control ───────────────────────────── */
+/* ── Pestañas internas ────────────────────────────────────── */
 .stTabs [data-baseweb="tab-list"] {
-    background: rgba(255,255,255,0.05);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 4px;
-    gap: 2px;
-    margin-bottom: 28px;
+    background: transparent; border-bottom: 1px solid var(--border);
+    gap: 4px; margin-bottom: 22px; padding: 0;
 }
 .stTabs [data-baseweb="tab"] {
-    border-radius: var(--radius-sm);
-    padding: 8px 18px;
-    background: transparent;
-    border: none;
-    color: var(--muted);
-    font-weight: 500;
-    font-size: 0.85rem;
-    letter-spacing: -0.1px;
-    transition: color 0.18s ease, background 0.18s ease;
+    border-radius: 0; padding: 8px 14px; background: transparent; border: none;
+    color: var(--muted); font-weight: 500; font-size: 0.86rem;
 }
-.stTabs [aria-selected="true"] {
-    background: rgba(255,255,255,0.11) !important;
-    color: var(--text) !important;
-    font-weight: 600 !important;
-}
-.stTabs [data-baseweb="tab"]:hover:not([aria-selected="true"]) {
-    color: rgba(255,255,255,0.7) !important;
-    background: rgba(255,255,255,0.04) !important;
-}
+.stTabs [aria-selected="true"] { color: var(--text) !important; font-weight: 600 !important; }
+.stTabs [data-baseweb="tab-highlight"] { background: var(--accent) !important; height: 2px; }
+.stTabs [data-baseweb="tab-border"] { display: none; }
 
-/* ── Cards ────────────────────────────────────────────────── */
+/* ── Tarjetas KPI ─────────────────────────────────────────── */
 .pm-card {
     background: var(--card);
     border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    padding: 22px 24px;
-    margin-bottom: 12px;
-    transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+    border-radius: var(--radius);
+    padding: 16px 18px 15px; margin-bottom: 12px; min-width: 0;
+    position: relative; overflow: hidden;
+    transition: border-color .2s ease, transform .2s ease;
 }
-.pm-card:hover {
-    transform: translateY(-2px);
-    box-shadow: var(--shadow-lg);
-    border-color: var(--border-hi);
+.pm-card::before {
+    content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 2px;
+    background: var(--border-hi);
 }
+.pm-card:hover { border-color: var(--border-hi); transform: translateY(-1px); }
 .pm-card-label {
-    font-size: 0.68rem;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.7px;
-    color: var(--muted);
-    margin-bottom: 8px;
-    font-family: var(--mono);
+    font-family: var(--mono); font-size: 0.6rem; font-weight: 500; text-transform: uppercase;
+    letter-spacing: 0.16em; color: var(--muted); margin-bottom: 9px;
 }
 .pm-card-value {
     /* Se adapta al ancho: en filas de 5-6 tarjetas el número no se parte en dos líneas */
-    font-size: clamp(1.05rem, 1.6vw, 2rem);
-    font-weight: 700;
-    color: var(--text);
-    letter-spacing: -1px;
-    font-family: var(--mono);
-    line-height: 1.1;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    font-family: var(--serif); font-size: clamp(1.15rem, 1.75vw, 2.05rem); font-weight: 500;
+    color: var(--text); letter-spacing: -0.02em; line-height: 1.08;
+    font-variant-numeric: lining-nums tabular-nums; font-variation-settings: 'opsz' 96;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.pm-card { padding: 18px 18px; min-width: 0; }
-.pm-card-sub {
-    font-size: 0.76rem;
-    color: var(--muted);
-    margin-top: 6px;
-}
-
-/* ── KPI card gradient variants ──────────────────────────── */
-.pm-card-green {
-    background: linear-gradient(145deg, rgba(48,209,88,.09) 0%, var(--card) 60%) !important;
-    border-color: rgba(48,209,88,.2) !important;
-}
-.pm-card-red {
-    background: linear-gradient(145deg, rgba(255,69,58,.09) 0%, var(--card) 60%) !important;
-    border-color: rgba(255,69,58,.2) !important;
-}
-.pm-card-blue {
-    background: linear-gradient(145deg, rgba(10,132,255,.09) 0%, var(--card) 60%) !important;
-    border-color: rgba(10,132,255,.2) !important;
-}
-.pm-card-amber {
-    background: linear-gradient(145deg, rgba(255,214,10,.07) 0%, var(--card) 60%) !important;
-    border-color: rgba(255,214,10,.18) !important;
-}
+.pm-card-sub { font-size: 0.74rem; color: var(--muted); margin-top: 7px; line-height: 1.35; }
+.pm-card-green::before { background: var(--green); }
+.pm-card-red::before   { background: var(--red); }
+.pm-card-blue::before  { background: var(--blue); }
+.pm-card-amber::before { background: var(--amber); }
 
 /* ── Badges ───────────────────────────────────────────────── */
-.badge-pos {
-    color: var(--green); background: rgba(48,209,88,0.12);
-    border: 1px solid rgba(48,209,88,0.22); border-radius: 20px;
-    padding: 2px 10px; font-size: 0.8rem; font-weight: 600;
+.badge-pos, .badge-neg, .badge-neu {
+    border-radius: 4px; padding: 2px 8px; font-size: 0.78rem; font-weight: 600;
     font-family: var(--mono);
 }
-.badge-neg {
-    color: var(--red); background: rgba(255,69,58,0.12);
-    border: 1px solid rgba(255,69,58,0.22); border-radius: 20px;
-    padding: 2px 10px; font-size: 0.8rem; font-weight: 600;
-    font-family: var(--mono);
-}
-.badge-neu {
-    color: var(--amber); background: rgba(255,214,10,0.1);
-    border: 1px solid rgba(255,214,10,0.2); border-radius: 20px;
-    padding: 2px 10px; font-size: 0.8rem; font-weight: 600;
-    font-family: var(--mono);
-}
+.badge-pos { color: var(--green); background: rgba(63,191,143,0.12); border: 1px solid rgba(63,191,143,0.25); }
+.badge-neg { color: var(--red);   background: rgba(226,103,74,0.12); border: 1px solid rgba(226,103,74,0.25); }
+.badge-neu { color: var(--amber); background: rgba(227,178,60,0.10); border: 1px solid rgba(227,178,60,0.22); }
 
-/* ── Section label ────────────────────────────────────────── */
+/* ── Encabezado de sección ────────────────────────────────── */
 .section-label {
-    font-size: 0.65rem;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 1.1px;
-    color: var(--muted);
-    font-family: var(--mono);
-    margin: 32px 0 14px;
-    padding-bottom: 10px;
-    border-bottom: 1px solid var(--border);
-    position: relative;
+    display: flex; align-items: center; gap: 12px;
+    font-family: var(--mono); font-size: 0.66rem; font-weight: 500;
+    text-transform: uppercase; letter-spacing: 0.2em; color: var(--text-2);
+    margin: 34px 0 16px;
+}
+.section-label::before {
+    content: ''; width: 7px; height: 7px; background: var(--accent); flex-shrink: 0;
+    transform: rotate(45deg);
 }
 .section-label::after {
-    content: '';
-    position: absolute;
-    bottom: -1px;
-    left: 0;
-    width: 24px;
-    height: 1.5px;
-    background: var(--accent);
-    border-radius: 2px;
+    content: ''; flex: 1; height: 1px; background: var(--border);
 }
 
-/* ── Trade rows ───────────────────────────────────────────── */
-.trade-buy  { color: var(--green);  font-weight: 600; font-family: var(--mono); }
-.trade-sell { color: var(--red);    font-weight: 600; font-family: var(--mono); }
-.trade-hold { color: var(--muted);  font-family: var(--mono); }
+/* ── Filas de operaciones ─────────────────────────────────── */
+.trade-buy  { color: var(--green); font-weight: 600; font-family: var(--mono); }
+.trade-sell { color: var(--red);   font-weight: 600; font-family: var(--mono); }
+.trade-hold { color: var(--muted); font-family: var(--mono); }
 
-/* ── Buttons ──────────────────────────────────────────────── */
-.stButton > button {
+/* ── Botones ──────────────────────────────────────────────── */
+.stButton > button, .stDownloadButton > button, .stFormSubmitButton > button,
+[data-testid="stPopover"] button, [data-testid^="stBaseButton"] {
     border-radius: var(--radius-sm) !important;
-    font-weight: 600 !important;
-    font-family: 'DM Sans', sans-serif !important;
-    font-size: 0.86rem !important;
-    letter-spacing: -0.1px !important;
-    border: none !important;
-    transition: all 0.18s ease !important;
+    font-family: var(--sans) !important; font-weight: 600 !important; font-size: 0.85rem !important;
+    letter-spacing: 0.005em !important;
+    transition: background .15s ease, border-color .15s ease, color .15s ease, transform .15s ease !important;
 }
-.stButton > button[kind="primary"] {
-    background: var(--accent) !important;
-    box-shadow: 0 4px 16px rgba(10,132,255,0.28) !important;
+.stButton > button[kind="primary"], .stFormSubmitButton > button[kind="primary"],
+[data-testid="stBaseButton-primary"], [data-testid="stBaseButton-primaryFormSubmit"] {
+    background: var(--accent) !important; color: var(--accent-ink) !important;
+    border: 1px solid var(--accent) !important; box-shadow: none !important;
 }
-.stButton > button[kind="primary"]:hover {
-    transform: translateY(-1px) !important;
-    box-shadow: 0 6px 22px rgba(10,132,255,0.38) !important;
+.stButton > button[kind="primary"]:hover, [data-testid="stBaseButton-primary"]:hover,
+[data-testid="stBaseButton-primaryFormSubmit"]:hover {
+    background: #f0c458 !important; border-color: #f0c458 !important; transform: translateY(-1px);
 }
-.stButton > button:not([kind="primary"]) {
-    background: var(--card) !important;
-    border: 1px solid var(--border) !important;
+.stButton > button[kind="primary"] p, [data-testid="stBaseButton-primary"] p { color: var(--accent-ink) !important; }
+.stButton > button:not([kind="primary"]), .stDownloadButton > button,
+[data-testid="stBaseButton-secondary"], [data-testid="stBaseButton-secondaryFormSubmit"],
+[data-testid="stPopover"] button {
+    background: transparent !important; border: 1px solid var(--border-hi) !important;
     color: var(--text-2) !important;
 }
-.stButton > button:not([kind="primary"]):hover {
-    background: var(--card-hi) !important;
-    border-color: var(--border-hi) !important;
+.stButton > button:not([kind="primary"]):hover, .stDownloadButton > button:hover,
+[data-testid="stBaseButton-secondary"]:hover, [data-testid="stPopover"] button:hover {
+    background: rgba(236,232,223,0.05) !important; border-color: var(--accent) !important;
     color: var(--text) !important;
 }
+.stButton > button:disabled, [data-testid^="stBaseButton"]:disabled { opacity: 0.4 !important; }
 
-/* ── Inputs ───────────────────────────────────────────────── */
-div[data-baseweb="input"] > div,
-div[data-baseweb="base-input"],
-div[data-baseweb="select"] > div {
-    background: var(--card) !important;
+/* ── Campos ───────────────────────────────────────────────── */
+div[data-baseweb="input"] > div, div[data-baseweb="base-input"],
+div[data-baseweb="select"] > div, div[data-baseweb="textarea"] {
+    background: rgba(236,232,223,0.03) !important;
     border: 1px solid var(--border) !important;
     border-radius: var(--radius-sm) !important;
     color: var(--text) !important;
 }
-div[data-baseweb="input"] > div:focus-within {
-    border-color: rgba(10,132,255,0.55) !important;
-    box-shadow: 0 0 0 3px rgba(10,132,255,0.12) !important;
+div[data-baseweb="input"] > div:focus-within, div[data-baseweb="select"] > div:focus-within,
+div[data-baseweb="textarea"]:focus-within {
+    border-color: var(--accent) !important; box-shadow: 0 0 0 3px rgba(227,178,60,0.12) !important;
 }
-div[data-baseweb="select"] > div:focus-within {
-    border-color: rgba(10,132,255,0.55) !important;
+[data-testid="stWidgetLabel"] p, .stRadio > label p, .stSelectbox label p {
+    font-size: 0.78rem !important; color: var(--text-2) !important; font-weight: 500 !important;
 }
+[data-testid="stNumberInput"] input, [data-testid="stDateInput"] input { font-family: var(--mono) !important; }
+[data-baseweb="tag"] {
+    background: rgba(227,178,60,0.14) !important; border: 1px solid rgba(227,178,60,0.3) !important;
+    border-radius: 4px !important;
+}
+[data-baseweb="tag"] span { color: var(--text) !important; font-family: var(--mono); font-size: 0.74rem; }
 
-/* ── Scrollbar ────────────────────────────────────────────── */
-::-webkit-scrollbar { width: 4px; height: 4px; }
-::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.12); border-radius: 4px; }
-::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.22); }
-
-/* ── Plotly ───────────────────────────────────────────────── */
+/* ── Contenedores nativos ─────────────────────────────────── */
+[data-testid="stVerticalBlockBorderWrapper"] {
+    border-radius: var(--radius) !important; border-color: var(--border) !important;
+}
+[data-testid="stExpander"] details {
+    border: 1px solid var(--border) !important; border-radius: var(--radius) !important;
+    background: rgba(236,232,223,0.015);
+}
+[data-testid="stExpander"] summary { font-weight: 500; color: var(--text-2); }
+[data-testid="stExpander"] summary:hover { color: var(--text); }
+[data-testid="stAlert"], .stAlert {
+    border-radius: var(--radius) !important; border: 1px solid var(--border) !important;
+}
+[data-testid="stDataFrame"], [data-testid="stDataEditor"] {
+    border-radius: var(--radius) !important; overflow: hidden !important;
+    border: 1px solid var(--border) !important;
+}
+[data-testid="stPlotlyChart"] {
+    background: var(--card) !important;
+    border: 1px solid var(--border) !important;
+    border-radius: var(--radius-lg) !important;
+    overflow: hidden !important;
+    transition: border-color 0.2s ease;
+}
+[data-testid="stPlotlyChart"]:hover { border-color: var(--border-hi) !important; }
 .js-plotly-plot .plotly .bg { fill: transparent !important; }
-
-/* ── Alerts ───────────────────────────────────────────────── */
-.stAlert { border-radius: var(--radius) !important; }
-
-/* ── Streamlit metrics ────────────────────────────────────── */
 [data-testid="stMetricValue"] {
-    font-family: var(--mono) !important;
-    font-size: 1.5rem !important;
-    font-weight: 700 !important;
-    letter-spacing: -1px !important;
+    font-family: var(--serif) !important; font-size: 1.6rem !important; font-weight: 500 !important;
+    font-variant-numeric: lining-nums tabular-nums;
 }
 [data-testid="stMetricLabel"] {
-    font-size: 0.7rem !important;
-    color: var(--muted) !important;
-    text-transform: uppercase !important;
-    letter-spacing: 0.6px !important;
+    font-family: var(--mono) !important; font-size: 0.62rem !important; color: var(--muted) !important;
+    text-transform: uppercase !important; letter-spacing: 0.16em !important;
 }
+hr { border-color: var(--border) !important; }
 
-/* ── Live pulse dot ───────────────────────────────────────── */
+/* ── Scrollbar ────────────────────────────────────────────── */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(236,232,223,0.14); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(227,178,60,0.5); }
+
+/* ── Punto "en vivo" ──────────────────────────────────────── */
 @keyframes _lp { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:.35;transform:scale(.65)} }
 .live-dot {
     width: 6px; height: 6px; border-radius: 50%;
     background: var(--green);
     display: inline-block; vertical-align: middle; margin-right: 7px;
     animation: _lp 2.4s ease-in-out infinite;
-    box-shadow: 0 0 8px rgba(48,209,88,.55);
 }
+.glow-green, .glow-red, .glow-blue { text-shadow: none; }
 
-/* ── Glow utilities ───────────────────────────────────────── */
-.glow-green { text-shadow: 0 0 22px rgba(48,209,88,.42); }
-.glow-red   { text-shadow: 0 0 22px rgba(255,69,58,.42); }
-.glow-blue  { text-shadow: 0 0 22px rgba(10,132,255,.42); }
-
-/* ── Market Pulse card ────────────────────────────────────── */
+/* ── Tarjetas de mercado ──────────────────────────────────── */
 @keyframes _fi2 { from{opacity:0;transform:translateY(5px)} to{opacity:1;transform:none} }
 .mp-card {
-    transition: transform .2s ease, box-shadow .2s ease;
+    transition: transform .2s ease, border-color .2s ease;
     animation: _fi2 .28s ease-out both;
 }
-.mp-card:hover {
-    transform: translateY(-3px);
-    box-shadow: 0 20px 52px rgba(0,0,0,.45);
-}
+.mp-card:hover { transform: translateY(-2px); }
 
-/* ── Ticker chip ──────────────────────────────────────────── */
 .ticker-chip {
     display: inline-flex; align-items: center;
-    background: rgba(10,132,255,.12);
-    border: 1px solid rgba(10,132,255,.22);
-    border-radius: 7px; padding: 2px 8px;
-    font-family: var(--mono); font-size: .7rem; font-weight: 700;
-    color: var(--accent); letter-spacing: .4px;
+    background: rgba(111,155,216,.12); border: 1px solid rgba(111,155,216,.28);
+    border-radius: 4px; padding: 2px 8px;
+    font-family: var(--mono); font-size: .7rem; font-weight: 600;
+    color: var(--blue); letter-spacing: .04em;
 }
 
-/* ── Hero typography ──────────────────────────────────────── */
+/* ── Tipografía de portada ────────────────────────────────── */
 .hero-title {
-    font-size: 2rem;
-    font-weight: 700;
-    letter-spacing: -1px;
-    color: var(--text);
-    line-height: 1;
-    margin-bottom: 4px;
+    font-family: var(--serif); font-size: 2rem; font-weight: 500; letter-spacing: -0.02em;
+    color: var(--text); line-height: 1; margin-bottom: 4px;
 }
 .hero-sub {
-    font-size: 0.75rem;
-    color: var(--muted);
-    font-family: var(--mono);
-    letter-spacing: 0.4px;
-    text-transform: uppercase;
+    font-size: 0.66rem; color: var(--muted); font-family: var(--mono);
+    letter-spacing: 0.18em; text-transform: uppercase;
 }
-
-/* ── Divider ──────────────────────────────────────────────── */
-hr { border-color: var(--border) !important; }
-
-/* ── Dataframe ────────────────────────────────────────────── */
-[data-testid="stDataFrame"] {
-    border-radius: var(--radius) !important;
-    overflow: hidden !important;
-    border: 1px solid var(--border) !important;
-}
-
-/* ── Plotly chart containers — card con fondo propio ─────── */
-[data-testid="stPlotlyChart"] {
-    background: var(--card) !important;
-    border: 1px solid var(--border) !important;
-    border-radius: var(--radius-lg) !important;
-    overflow: hidden !important;
-    transition: border-color 0.2s ease, box-shadow 0.2s ease;
-}
-[data-testid="stPlotlyChart"]:hover {
-    border-color: var(--border-hi) !important;
-    box-shadow: 0 8px 32px rgba(0,0,0,.45) !important;
-}
+.pm-serif { font-family: var(--serif) !important; font-variant-numeric: lining-nums tabular-nums;
+            font-variation-settings: 'opsz' 144; }
 </style>
 """, unsafe_allow_html=True)
 
@@ -2406,24 +2400,26 @@ PLOTLY_LAYOUT = dict(
     template="plotly_dark",
     paper_bgcolor="rgba(0,0,0,0)",
     plot_bgcolor="rgba(0,0,0,0)",
-    font_family="DM Mono, monospace",
-    font_color="#8e8e93",
+    font_family="IBM Plex Mono, monospace",
+    font_color="#8f8b82",
     margin=dict(t=40, b=40, l=50, r=20),
+    colorway=["#6f9bd8", "#3fbf8f", "#e3b23c", "#b59cf0", "#e8964a", "#7cc4d8", "#e08fb5",
+              "#e2674a", "#8fd9bb", "#c9a8f5"],
     legend=dict(
-        bgcolor="rgba(28,28,30,0.85)",
-        bordercolor="rgba(255,255,255,0.08)",
+        bgcolor="rgba(20,23,22,0.85)",
+        bordercolor="rgba(236,232,223,0.08)",
         borderwidth=1,
-        font=dict(color="#aeaeb2", size=11),
+        font=dict(color="#b4b0a6", size=11),
     ),
-    xaxis=dict(gridcolor="rgba(255,255,255,0.05)", showgrid=True, zerolinecolor="rgba(255,255,255,0.08)"),
-    yaxis=dict(gridcolor="rgba(255,255,255,0.05)", showgrid=True, zerolinecolor="rgba(255,255,255,0.08)"),
+    xaxis=dict(gridcolor="rgba(236,232,223,0.05)", showgrid=True, zerolinecolor="rgba(236,232,223,0.08)"),
+    yaxis=dict(gridcolor="rgba(236,232,223,0.05)", showgrid=True, zerolinecolor="rgba(236,232,223,0.08)"),
     hovermode="x unified",
     hoverlabel=dict(
-        bgcolor="rgba(28,28,30,0.97)",
-        font_color="#ffffff",
-        font_family="DM Mono, monospace",
+        bgcolor="rgba(20,23,22,0.97)",
+        font_color="#f2efe8",
+        font_family="IBM Plex Mono, monospace",
         font_size=12,
-        bordercolor="rgba(255,255,255,0.12)",
+        bordercolor="rgba(236,232,223,0.12)",
     ),
 )
 
@@ -2437,10 +2433,10 @@ PLOTLY_CONFIG = {
 def kpi_card(label: str, value: str, sub: str = "", accent: str = "") -> None:
     accent_style = f"color: {accent};" if accent else ""
     _cls = ""
-    if accent == "#30d158":   _cls = "pm-card-green"
-    elif accent == "#ff453a": _cls = "pm-card-red"
-    elif accent == "#0a84ff": _cls = "pm-card-blue"
-    elif accent == "#ffd60a": _cls = "pm-card-amber"
+    if accent == "#3fbf8f":   _cls = "pm-card-green"
+    elif accent == "#e2674a": _cls = "pm-card-red"
+    elif accent == "#6f9bd8": _cls = "pm-card-blue"
+    elif accent == "#e3b23c": _cls = "pm-card-amber"
     st.markdown(f"""
     <div class="pm-card {_cls}">
         <div class="pm-card-label">{label}</div>
@@ -2536,12 +2532,12 @@ def _build_donut_html(df_live: pd.DataFrame, nav: float,
             f'background:{clr};flex-shrink:0;"></div>'
             f'<img src="{logo}" width="22" height="22" '
             f'style="border-radius:5px;object-fit:contain;'
-            f'background:#1c1c1e;padding:1px;flex-shrink:0;" '
+            f'background:#141716;padding:1px;flex-shrink:0;" '
             f'onerror="this.style.display=\'none\'">'
-            f'<span style="font-family:\'DM Mono\',monospace;font-size:0.72rem;'
-            f'color:#aeaeb2;flex:1;">{tick}</span>'
-            f'<span style="font-family:\'DM Mono\',monospace;font-size:0.70rem;'
-            f'color:#636366;flex-shrink:0;">{pct:.1%}</span>'
+            f'<span style="font-family:\'IBM Plex Mono\',monospace;font-size:0.72rem;'
+            f'color:#b4b0a6;flex:1;">{tick}</span>'
+            f'<span style="font-family:\'IBM Plex Mono\',monospace;font-size:0.70rem;'
+            f'color:#6b6861;flex-shrink:0;">{pct:.1%}</span>'
             f'</div>'
         )
         angle += sweep
@@ -2550,23 +2546,23 @@ def _build_donut_html(df_live: pd.DataFrame, nav: float,
     n = len(sorted_df)
 
     return (
-        f'<div style="background:#000;border:1px solid rgba(255,255,255,0.08);'
-        f'border-radius:18px;padding:14px 18px 14px 10px;'
+        f'<div style="background:#0c0e0d;border:1px solid rgba(236,232,223,0.08);'
+        f'border-radius:12px;padding:14px 18px 14px 10px;'
         f'display:flex;align-items:center;gap:4px;">'
         # ── SVG donut ──
         f'<div style="flex-shrink:0;">'
         f'<svg width="190" height="190" viewBox="0 0 200 200">'
         f'{svg_paths}'
         f'<text x="100" y="95" text-anchor="middle" dominant-baseline="middle" '
-        f'style="fill:#fff;font-size:16px;font-weight:700;'
-        f'font-family:\'DM Mono\',monospace;">{nav_str}</text>'
+        f'style="fill:#f2efe8;font-size:16px;font-weight:700;'
+        f'font-family:\'IBM Plex Mono\',monospace;">{nav_str}</text>'
         f'<text x="100" y="114" text-anchor="middle" '
-        f'style="fill:#636366;font-size:10px;font-family:\'DM Mono\',monospace;">'
+        f'style="fill:#6b6861;font-size:10px;font-family:\'IBM Plex Mono\',monospace;">'
         f'{n} activos</text>'
         f'</svg></div>'
         # ── Leyenda ──
         f'<div style="flex:1;min-width:0;padding-left:6px;">'
-        f'<div style="font-size:0.58rem;color:#636366;font-family:\'DM Mono\',monospace;'
+        f'<div style="font-size:0.58rem;color:#6b6861;font-family:\'IBM Plex Mono\',monospace;'
         f'text-transform:uppercase;letter-spacing:2px;margin-bottom:6px;">Composición</div>'
         f'{legend_rows}'
         f'</div></div>'
@@ -2686,7 +2682,7 @@ def tab_dashboard() -> None:
                  float(st.session_state.get("rf_rate", 0.04)))
 
     # ── Colores ───────────────────────────────────────────────
-    gc = lambda v, rev=False: ("#30d158" if (v>=0)^rev else "#ff453a")
+    gc = lambda v, rev=False: ("#3fbf8f" if (v>=0)^rev else "#e2674a")
     ic = lambda v: "▲" if v >= 0 else "▼"
 
     # ═══════════════════════════════════════════════════════════
@@ -2705,43 +2701,43 @@ def tab_dashboard() -> None:
                 if _rv is None:
                     cells += (
                         f'<td style="padding:5px 0;text-align:center;'
-                        f'font-family:DM Mono,monospace;font-size:0.65rem;'
-                        f'color:#2c2c2e;border-radius:5px;">—</td>'
+                        f'font-family:IBM Plex Mono,monospace;font-size:0.65rem;'
+                        f'color:#262a28;border-radius:5px;">—</td>'
                     )
                 else:
                     # Color: verde → rojo lineal, máximo visual en ±10%
                     _pct = max(-1, min(1, _rv / 0.10))
                     if _rv >= 0:
                         _a   = min(0.85, 0.15 + _pct * 0.70)
-                        _bg  = f"rgba(48,209,88,{_a:.2f})"
-                        _txt = "#000000" if _a > 0.45 else "#30d158"
+                        _bg  = f"rgba(63,191,143,{_a:.2f})"
+                        _txt = "#0c0e0d" if _a > 0.45 else "#3fbf8f"
                     else:
                         _a   = min(0.85, 0.15 + abs(_pct) * 0.70)
-                        _bg  = f"rgba(255,69,58,{_a:.2f})"
-                        _txt = "#000000" if _a > 0.45 else "#ff453a"
+                        _bg  = f"rgba(226,103,74,{_a:.2f})"
+                        _txt = "#0c0e0d" if _a > 0.45 else "#e2674a"
                     cells += (
                         f'<td style="padding:5px 4px;text-align:center;'
                         f'background:{_bg};border-radius:5px;'
-                        f'font-family:DM Mono,monospace;font-size:0.68rem;'
+                        f'font-family:IBM Plex Mono,monospace;font-size:0.68rem;'
                         f'font-weight:600;color:{_txt};white-space:nowrap;">'
                         f'{_rv:+.1%}</td>'
                     )
             rows_html += (
                 f'<tr>'
-                f'<td style="padding:5px 10px 5px 0;font-family:DM Mono,monospace;'
-                f'font-size:0.65rem;color:#636366;white-space:nowrap;">{_yr}</td>'
+                f'<td style="padding:5px 10px 5px 0;font-family:IBM Plex Mono,monospace;'
+                f'font-size:0.65rem;color:#6b6861;white-space:nowrap;">{_yr}</td>'
                 f'{cells}</tr>'
             )
         header_cells = "".join(
-            f'<th style="padding:0 4px 6px;text-align:center;font-family:DM Mono,monospace;'
-            f'font-size:0.6rem;font-weight:600;color:#48484a;letter-spacing:0.5px;">{m}</th>'
+            f'<th style="padding:0 4px 6px;text-align:center;font-family:IBM Plex Mono,monospace;'
+            f'font-size:0.6rem;font-weight:600;color:#4a4844;letter-spacing:0.5px;">{m}</th>'
             for m in _mn
         )
         return (
-            f'<div style="background:#111113;border:1px solid rgba(255,255,255,0.08);'
-            f'border-radius:18px;padding:18px 24px 16px;margin-bottom:10px;">'
+            f'<div style="background:#121514;border:1px solid rgba(236,232,223,0.08);'
+            f'border-radius:12px;padding:18px 24px 16px;margin-bottom:10px;">'
             f'<div style="font-size:0.58rem;font-weight:700;letter-spacing:1.5px;'
-            f'color:#48484a;text-transform:uppercase;font-family:DM Mono,monospace;'
+            f'color:#4a4844;text-transform:uppercase;font-family:IBM Plex Mono,monospace;'
             f'margin-bottom:10px;">Retornos Mensuales</div>'
             f'<table style="border-collapse:separate;border-spacing:3px 0;width:100%;">'
             f'<thead><tr><th style="width:36px"></th>{header_cells}</tr></thead>'
@@ -2752,39 +2748,39 @@ def tab_dashboard() -> None:
     def _hero_stat(label, value, color, sub=""):
         return (
             f'<div style="text-align:right;">'
-            f'<div style="font-size:0.6rem;color:#636366;text-transform:uppercase;'
-            f'letter-spacing:1.5px;font-family:DM Mono,monospace;margin-bottom:4px;">{label}</div>'
-            f'<div style="font-size:1.9rem;font-weight:700;color:{color};'
-            f'font-family:DM Mono,monospace;line-height:1;letter-spacing:-0.5px;">{value}</div>'
+            f'<div style="font-size:0.6rem;color:#6b6861;text-transform:uppercase;'
+            f'letter-spacing:1.5px;font-family:IBM Plex Mono,monospace;margin-bottom:4px;">{label}</div>'
+            f'<div class="pm-serif" style="font-size:2rem;font-weight:500;color:{color};'
+            f'line-height:1;letter-spacing:-0.02em;">{value}</div>'
             + (f'<div style="font-size:0.8rem;color:{color};opacity:0.7;'
-               f'font-family:DM Mono,monospace;margin-top:2px;">{sub}</div>' if sub else "")
+               f'font-family:IBM Plex Mono,monospace;margin-top:2px;">{sub}</div>' if sub else "")
             + '</div>'
         )
 
     def _hero_chip(label, value, color):
         return (
             f'<div style="display:flex;flex-direction:column;align-items:center;'
-            f'background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.07);'
+            f'background:rgba(236,232,223,0.04);border:1px solid rgba(236,232,223,0.07);'
             f'border-radius:12px;padding:8px 14px;min-width:80px;">'
-            f'<span style="font-size:0.58rem;color:#636366;text-transform:uppercase;'
-            f'letter-spacing:1px;font-family:DM Mono,monospace;margin-bottom:3px;">{label}</span>'
+            f'<span style="font-size:0.58rem;color:#6b6861;text-transform:uppercase;'
+            f'letter-spacing:1px;font-family:IBM Plex Mono,monospace;margin-bottom:3px;">{label}</span>'
             f'<span style="font-size:0.9rem;font-weight:600;color:{color};'
-            f'font-family:DM Mono,monospace;">{value}</span></div>'
+            f'font-family:IBM Plex Mono,monospace;">{value}</span></div>'
         )
 
-    sh_c  = "#30d158" if risk.get("sh",0)>1 else ("#ffd60a" if risk.get("sh",0)>0 else "#ff453a")
+    sh_c  = "#3fbf8f" if risk.get("sh",0)>1 else ("#e3b23c" if risk.get("sh",0)>0 else "#e2674a")
     chips = "".join([
         _hero_chip("Sharpe 1A",  f"{risk.get('sh',0):.2f}",  sh_c),
-        _hero_chip("Vol. 1A",    f"{risk.get('av',0):.1%}",  "#ffd60a"),
-        _hero_chip("Max DD 1A",  f"{risk.get('mdd',0):.1%}", "#ff453a"),
-        _hero_chip("VaR 95%",    f"{risk.get('v95',0):.2%}", "#ff453a"),
-        _hero_chip("Beta",       str(risk.get("beta","—")),   "#bf5af2"),
-        _hero_chip("Posiciones", str(len(df_live)),            "#0a84ff"),
+        _hero_chip("Vol. 1A",    f"{risk.get('av',0):.1%}",  "#e3b23c"),
+        _hero_chip("Max DD 1A",  f"{risk.get('mdd',0):.1%}", "#e2674a"),
+        _hero_chip("VaR 95%",    f"{risk.get('v95',0):.2%}", "#e2674a"),
+        _hero_chip("Beta",       str(risk.get("beta","—")),   "#b59cf0"),
+        _hero_chip("Posiciones", str(len(df_live)),            "#6f9bd8"),
     ])
 
     _dc = gc(daily_usd); _tc = gc(total_pnl); _ac = gc(alpha_today)
     _cash = compute_cash_balance(transactions_df())
-    _cash_html = (f"&ensp;·&ensp;<span style='color:#0a84ff;'>Efectivo ${_cash:,.2f}</span>"
+    _cash_html = (f"&ensp;·&ensp;<span style='color:#6f9bd8;'>Efectivo ${_cash:,.2f}</span>"
                   if _cash is not None else "")
 
     st.markdown(f"""
@@ -2793,10 +2789,10 @@ def tab_dashboard() -> None:
 .pm-hero{{animation:_fi .4s ease-out both}}
 </style>
 <div class="pm-hero" style="
-  background:#111113;
-  border:1px solid rgba(255,255,255,0.08);border-radius:22px;
+  background:#121514;
+  border:1px solid rgba(236,232,223,0.08);border-radius:10px;
   padding:28px 32px 22px;margin-bottom:12px;position:relative;overflow:hidden;
-  box-shadow:0 1px 0 rgba(255,255,255,0.04) inset,0 16px 48px rgba(0,0,0,.5);">
+  box-shadow:var(--shadow);">
 
   <div style="display:flex;justify-content:space-between;align-items:flex-start;
               flex-wrap:wrap;gap:20px;margin-bottom:22px;">
@@ -2804,13 +2800,13 @@ def tab_dashboard() -> None:
     <div>
       <div style="display:flex;align-items:center;gap:7px;margin-bottom:10px;">
         <span class="live-dot"></span>
-        <span style="font-size:0.62rem;font-weight:600;letter-spacing:1.8px;color:#636366;
-                     text-transform:uppercase;font-family:DM Mono,monospace;">VALOR DE PORTAFOLIO</span>
+        <span style="font-size:0.62rem;font-weight:600;letter-spacing:1.8px;color:#6b6861;
+                     text-transform:uppercase;font-family:IBM Plex Mono,monospace;">VALOR DE PORTAFOLIO</span>
       </div>
-      <div style="font-size:3.4rem;font-weight:700;color:#ffffff;line-height:1;
-                  letter-spacing:-2px;font-family:DM Sans,sans-serif;">${nav:,.2f}</div>
-      <div style="font-size:0.8rem;color:#48484a;margin-top:8px;font-family:DM Mono,monospace;">
-        <span style="color:#636366;">≈ ${nav*fx:,.0f} MXN</span>
+      <div class="pm-serif" style="font-size:3.9rem;font-weight:500;color:#f2efe8;line-height:1;
+                  letter-spacing:-0.03em;">${nav:,.2f}</div>
+      <div style="font-size:0.8rem;color:#4a4844;margin-top:8px;font-family:IBM Plex Mono,monospace;">
+        <span style="color:#6b6861;">≈ ${nav*fx:,.0f} MXN</span>
         &ensp;·&ensp;
         <span>Invertido ${cost_total:,.0f}</span>{_cash_html}
       </div>
@@ -2824,7 +2820,7 @@ def tab_dashboard() -> None:
   </div>
 
   <!-- Divisor -->
-  <div style="height:1px;background:rgba(255,255,255,0.07);margin-bottom:16px;"></div>
+  <div style="height:1px;background:rgba(236,232,223,0.07);margin-bottom:16px;"></div>
 
   <!-- Chips de riesgo -->
   <div style="display:flex;gap:8px;flex-wrap:wrap;">{chips}</div>
@@ -2921,13 +2917,13 @@ def tab_dashboard() -> None:
                 fig_l.add_trace(go.Scatter(
                     x=bench_c.index, y=bench_c.values, name=bench,
                     mode="lines",
-                    line=dict(color="rgba(142,142,147,0.5)", width=1.2, dash="dot"),
+                    line=dict(color="rgba(143,139,130,0.5)", width=1.2, dash="dot"),
                     hovertemplate=f"<b>{bench}</b>: %{{y:.1f}}<extra></extra>",
                 ))
 
             # Fill que imita el gradiente de Apple Stocks sobre fondo negro
-            _line_clr = "#0a84ff" if float(port_c.iloc[-1]) >= 100 else "#ff453a"
-            _fill_clr = "rgba(10,132,255,0.18)" if _line_clr == "#0a84ff" else "rgba(255,69,58,0.18)"
+            _line_clr = "#6f9bd8" if float(port_c.iloc[-1]) >= 100 else "#e2674a"
+            _fill_clr = "rgba(111,155,216,0.18)" if _line_clr == "#6f9bd8" else "rgba(226,103,74,0.18)"
             fig_l.add_trace(go.Scatter(
                 x=port_c.index, y=port_c.values, name="Portafolio (TWR)",
                 mode="lines",
@@ -2941,52 +2937,52 @@ def tab_dashboard() -> None:
                 x=[port_c.index[-1]], y=[float(port_c.iloc[-1])],
                 mode="markers", showlegend=False,
                 marker=dict(color=_line_clr, size=7,
-                            line=dict(color="#ffffff", width=1.5)),
+                            line=dict(color="#f2efe8", width=1.5)),
                 hoverinfo="skip",
             ))
 
             # Anotación del delta final
             _final_port = float(port_c.iloc[-1])
-            _anno_clr   = "#30d158" if _final_port >= 100 else "#ff453a"
+            _anno_clr   = "#3fbf8f" if _final_port >= 100 else "#e2674a"
             fig_l.add_annotation(
                 x=port_c.index[-1], y=_final_port,
                 text=f"<b>{_final_port - 100:+.1f}%</b>",
                 showarrow=False, xanchor="left", yanchor="middle",
-                font=dict(size=12, color=_anno_clr, family="DM Mono"),
+                font=dict(size=12, color=_anno_clr, family="IBM Plex Mono"),
                 xshift=8,
             )
 
             # Línea base 100
             fig_l.add_hline(y=100, line_width=1, line_dash="dot",
-                            line_color="rgba(255,255,255,0.12)")
+                            line_color="rgba(236,232,223,0.12)")
 
             fig_l.update_layout(
                 **_pl(),
-                paper_bgcolor="#000000",
-                plot_bgcolor="#000000",
+                paper_bgcolor="#0c0e0d",
+                plot_bgcolor="#0c0e0d",
                 title=dict(text="Rendimiento TWR (base 100)",
-                           font=dict(size=11, color="#636366", family="DM Mono"), x=0),
+                           font=dict(size=11, color="#6b6861", family="IBM Plex Mono"), x=0),
                 height=308, margin=dict(t=40, b=32, l=8, r=52),
                 hovermode="x unified",
                 legend=dict(orientation="h", y=1.08, x=0,
-                            font=dict(size=10, color="#8e8e93"),
+                            font=dict(size=10, color="#8f8b82"),
                             bgcolor="rgba(0,0,0,0)"),
             )
             fig_l.update_xaxes(showgrid=False, zeroline=False,
-                               tickfont=dict(size=9, color="#636366", family="DM Mono"),
-                               tickcolor="rgba(255,255,255,0.06)")
+                               tickfont=dict(size=9, color="#6b6861", family="IBM Plex Mono"),
+                               tickcolor="rgba(236,232,223,0.06)")
             fig_l.update_yaxes(range=[_y_lo, _y_hi],
                                showgrid=True,
-                               gridcolor="rgba(255,255,255,0.04)",
+                               gridcolor="rgba(236,232,223,0.04)",
                                zeroline=False,
-                               tickfont=dict(size=9, color="#636366", family="DM Mono"))
+                               tickfont=dict(size=9, color="#6b6861", family="IBM Plex Mono"))
             st.plotly_chart(fig_l, width="stretch", config=PLOTLY_CONFIG)
         else:
             st.info("Sin datos históricos aún. Agrega transacciones con fecha para ver la curva.")
 
-    CHART_COLORS = ["#0a84ff","#30d158","#ffd60a","#a78bfa",
-                    "#fb923c","#f472b6","#38bdf8","#4ade80",
-                    "#facc15","#c084fc","#ff453a","#67e8f9"]
+    CHART_COLORS = ["#6f9bd8","#3fbf8f","#e3b23c","#b59cf0",
+                    "#e8964a","#e08fb5","#7cc4d8","#6fd0a8",
+                    "#ecc45f","#c9a8f5","#e2674a","#9ad6e0"]
 
     with col_donut:
         _donut_html = _build_donut_html(df_live, nav, CHART_COLORS)
@@ -3024,7 +3020,7 @@ def tab_dashboard() -> None:
 
         fig_b = go.Figure()
         # P&L no realizado — barra principal, colores sólidos Apple
-        _unr_colors = ["#30d158" if v >= 0 else "#ff453a" for v in df_pnl["No realizado"]]
+        _unr_colors = ["#3fbf8f" if v >= 0 else "#e2674a" for v in df_pnl["No realizado"]]
         fig_b.add_trace(go.Bar(
             name="No realizado",
             x=df_pnl["Ticker"], y=df_pnl["No realizado"],
@@ -3038,7 +3034,7 @@ def tab_dashboard() -> None:
         ))
         # P&L realizado — semitransparente encima
         if df_pnl["Realizado"].abs().sum() > 0:
-            _rel_colors = ["rgba(48,209,88,0.55)" if v >= 0 else "rgba(255,69,58,0.55)"
+            _rel_colors = ["rgba(63,191,143,0.55)" if v >= 0 else "rgba(226,103,74,0.55)"
                            for v in df_pnl["Realizado"]]
             fig_b.add_trace(go.Bar(
                 name="Realizado (ventas)",
@@ -3056,29 +3052,29 @@ def tab_dashboard() -> None:
                     text=f"${_tot:+.0f}",
                     showarrow=False, yanchor="bottom" if _tot >= 0 else "top",
                     yshift=4 if _tot >= 0 else -4,
-                    font=dict(size=9, color="#8e8e93", family="DM Mono"),
+                    font=dict(size=9, color="#8f8b82", family="IBM Plex Mono"),
                 )
 
         fig_b.update_layout(
             **_pl(),
-            paper_bgcolor="#000000",
-            plot_bgcolor="#000000",
+            paper_bgcolor="#0c0e0d",
+            plot_bgcolor="#0c0e0d",
             barmode="stack",
             bargap=0.32,
             title=dict(text="P&L por posición",
-                       font=dict(size=11, color="#636366", family="DM Mono"), x=0),
+                       font=dict(size=11, color="#6b6861", family="IBM Plex Mono"), x=0),
             height=308, margin=dict(t=40, b=20, l=8, r=10),
             legend=dict(orientation="h", y=1.08, x=0,
-                        font=dict(size=10, color="#8e8e93"),
+                        font=dict(size=10, color="#8f8b82"),
                         bgcolor="rgba(0,0,0,0)"),
             hovermode="x unified",
         )
         fig_b.update_xaxes(showgrid=False, zeroline=False,
-                           tickfont=dict(size=10, color="#8e8e93", family="DM Mono"),
-                           tickcolor="rgba(255,255,255,0.05)")
-        fig_b.update_yaxes(showgrid=True, gridcolor="rgba(255,255,255,0.04)",
-                           zeroline=True, zerolinecolor="rgba(255,255,255,0.12)",
-                           tickfont=dict(size=9, color="#636366", family="DM Mono"),
+                           tickfont=dict(size=10, color="#8f8b82", family="IBM Plex Mono"),
+                           tickcolor="rgba(236,232,223,0.05)")
+        fig_b.update_yaxes(showgrid=True, gridcolor="rgba(236,232,223,0.04)",
+                           zeroline=True, zerolinecolor="rgba(236,232,223,0.12)",
+                           tickfont=dict(size=9, color="#6b6861", family="IBM Plex Mono"),
                            tickprefix="$")
         st.plotly_chart(fig_b, width="stretch", config=PLOTLY_CONFIG)
 
@@ -3087,7 +3083,7 @@ def tab_dashboard() -> None:
         if tw and not df_dr.empty:
             df_dr2 = df_dr.sort_values("Drift")
             # Naranja = arriba del objetivo (sobra → vender) · Azul = abajo (falta → comprar)
-            _dr_colors = ["#ff9f0a" if v > 0 else "#0a84ff" for v in df_dr2["Drift"]]
+            _dr_colors = ["#e8964a" if v > 0 else "#6f9bd8" for v in df_dr2["Drift"]]
             _dr_max = float(df_dr2["Drift"].abs().max() * 100) * 1.45 + 0.5
             fig_dr = go.Figure(go.Bar(
                 x=df_dr2["Drift"] * 100, y=df_dr2["Emisora"],
@@ -3097,25 +3093,25 @@ def tab_dashboard() -> None:
                 hovertemplate="<b>%{y}</b>: %{x:+.1f}pp vs objetivo<extra></extra>",
                 text=[f"{v:+.1f}pp" for v in df_dr2["Drift"] * 100],
                 textposition="outside", cliponaxis=False,
-                textfont=dict(size=10, color="#aeaeb2", family="DM Mono"),
+                textfont=dict(size=10, color="#b4b0a6", family="IBM Plex Mono"),
             ))
             fig_dr.update_layout(
                 **_pl(),
-                paper_bgcolor="#000000",
-                plot_bgcolor="#000000",
-                title=dict(text="Drift vs objetivo · <span style='color:#ff9f0a'>■</span> sobra "
-                                "· <span style='color:#0a84ff'>■</span> falta",
-                           font=dict(size=11, color="#636366", family="DM Mono"), x=0),
+                paper_bgcolor="#0c0e0d",
+                plot_bgcolor="#0c0e0d",
+                title=dict(text="Drift vs objetivo · <span style='color:#e8964a'>■</span> sobra "
+                                "· <span style='color:#6f9bd8'>■</span> falta",
+                           font=dict(size=11, color="#6b6861", family="IBM Plex Mono"), x=0),
                 height=308, margin=dict(t=40, b=20, l=60, r=20),
                 showlegend=False,
                 hovermode="y unified",
             )
-            fig_dr.update_xaxes(showgrid=True, gridcolor="rgba(255,255,255,0.04)",
-                                zeroline=True, zerolinecolor="rgba(255,255,255,0.25)",
-                                tickfont=dict(size=9, color="#636366", family="DM Mono"),
+            fig_dr.update_xaxes(showgrid=True, gridcolor="rgba(236,232,223,0.04)",
+                                zeroline=True, zerolinecolor="rgba(236,232,223,0.25)",
+                                tickfont=dict(size=9, color="#6b6861", family="IBM Plex Mono"),
                                 ticksuffix="pp", range=[-_dr_max, _dr_max])
             fig_dr.update_yaxes(showgrid=False, zeroline=False,
-                                tickfont=dict(size=10, color="#8e8e93", family="DM Mono"))
+                                tickfont=dict(size=10, color="#8f8b82", family="IBM Plex Mono"))
             st.plotly_chart(fig_dr, width="stretch", config=PLOTLY_CONFIG)
         else:
             st.info("Configura target weights para ver el drift.")
@@ -3129,12 +3125,12 @@ def tab_dashboard() -> None:
     with hdr_col:
         st.markdown(
             "<div style='font-size:0.72rem;font-weight:700;letter-spacing:1.2px;"
-            "color:var(--accent, #0a84ff);text-transform:uppercase;"
-            "font-family:DM Mono,monospace;margin:18px 0 10px;position:relative;"
-            "padding-bottom:8px;border-bottom:1px solid rgba(255,255,255,0.07);'>"
+            "color:var(--accent, #6f9bd8);text-transform:uppercase;"
+            "font-family:IBM Plex Mono,monospace;margin:18px 0 10px;position:relative;"
+            "padding-bottom:8px;border-bottom:1px solid rgba(236,232,223,0.07);'>"
             "<span class='live-dot'></span>MARKET PULSE — MOVIMIENTO DIARIO"
             "<div style='position:absolute;bottom:-1px;left:0;width:36px;height:2px;"
-            "background:linear-gradient(90deg,#0a84ff,rgba(10,132,255,0));border-radius:2px;'>"
+            "background:linear-gradient(90deg,#6f9bd8,rgba(111,155,216,0));border-radius:2px;'>"
             "</div></div>",
             unsafe_allow_html=True)
     with tog_col:
@@ -3153,11 +3149,11 @@ def tab_dashboard() -> None:
     pulse = pulse_shared if pulse_shared else fetch_pulse_data(_tickers_key)
 
     def _rsi_label(rsi):
-        if rsi is None: return "—", "#8e8e93"
-        if rsi >= 70:   return f"RSI {rsi:.0f} ↑ OC", "#ff453a"
-        if rsi <= 30:   return f"RSI {rsi:.0f} ↓ OS", "#30d158"
-        if rsi >= 55:   return f"RSI {rsi:.0f} ▲",    "#86efac"
-        return             f"RSI {rsi:.0f} ▼",         "#aeaeb2"
+        if rsi is None: return "—", "#8f8b82"
+        if rsi >= 70:   return f"RSI {rsi:.0f} ↑ OC", "#e2674a"
+        if rsi <= 30:   return f"RSI {rsi:.0f} ↓ OS", "#3fbf8f"
+        if rsi >= 55:   return f"RSI {rsi:.0f} ▲",    "#8fd9bb"
+        return             f"RSI {rsi:.0f} ▼",         "#b4b0a6"
 
     def _vol_label(vr):
         if vr is None: return ""
@@ -3184,9 +3180,9 @@ def tab_dashboard() -> None:
 
         # El color sigue al número grande de la tarjeta (cambio vs cierre anterior)
         chg    = chg_prev
-        clr    = "#30d158" if chg >= 0 else "#ff453a"
-        bg     = "rgba(48,209,88,0.04)" if chg >= 0 else "rgba(255,69,58,0.04)"
-        brd    = "rgba(48,209,88,0.15)" if chg >= 0 else "rgba(255,69,58,0.15)"
+        clr    = "#3fbf8f" if chg >= 0 else "#e2674a"
+        bg     = "rgba(63,191,143,0.04)" if chg >= 0 else "rgba(226,103,74,0.04)"
+        brd    = "rgba(63,191,143,0.15)" if chg >= 0 else "rgba(226,103,74,0.15)"
         arr    = "▲" if chg >= 0 else "▼"
 
         rsi_txt, rsi_clr = _rsi_label(rsi)
@@ -3194,15 +3190,15 @@ def tab_dashboard() -> None:
 
         sma_tag = ""
         if sma is True:
-            sma_tag = '<span style="color:#86efac;font-size:0.68rem;">↑ SMA20</span>'
+            sma_tag = '<span style="color:#8fd9bb;font-size:0.68rem;">↑ SMA20</span>'
         elif sma is False:
-            sma_tag = '<span style="color:#ff453a;font-size:0.68rem;">↓ SMA20</span>'
+            sma_tag = '<span style="color:#e2674a;font-size:0.68rem;">↓ SMA20</span>'
 
         chg1w_tag = ""
         if chg1w is not None:
-            c1w = "#30d158" if chg1w >= 0 else "#ff453a"
+            c1w = "#3fbf8f" if chg1w >= 0 else "#e2674a"
             chg1w_tag = (f'<span style="color:{c1w};font-size:0.72rem;'
-                         f'font-family:DM Mono,monospace;">1S: {chg1w:+.1%}</span>')
+                         f'font-family:IBM Plex Mono,monospace;">1S: {chg1w:+.1%}</span>')
 
         # ── Mini SVG sparkline (180×54 — 50% más grande que antes) ─
         spark_svg = ""
@@ -3217,7 +3213,7 @@ def tab_dashboard() -> None:
                     f"{i*(w_svg/(len(spark_clean)-1)):.1f},{h_svg - (v-lo)/rng*(h_svg-4):.1f}"
                     for i, v in enumerate(spark_clean)
                 )
-                spark_clr = "#30d158" if chg >= 0 else "#ff453a"
+                spark_clr = "#3fbf8f" if chg >= 0 else "#e2674a"
                 fill_id   = f"sfill_{t.replace('-','').replace('.','')}"
                 pts_fill  = (f"0,{h_svg} " + pts + f" {w_svg},{h_svg}")
                 last_y    = f"{h_svg - (spark_clean[-1]-lo)/rng*(h_svg-4):.1f}"
@@ -3239,85 +3235,85 @@ def tab_dashboard() -> None:
             spark_svg = ""
 
         # ── Colores según dirección ─────────────────────────────
-        prev_clr = "#30d158" if chg_prev >= 0 else "#ff453a"
+        prev_clr = "#3fbf8f" if chg_prev >= 0 else "#e2674a"
         prev_arr = "▲" if chg_prev >= 0 else "▼"
-        open_clr = "#30d158" if chg_open >= 0 else "#ff453a"
+        open_clr = "#3fbf8f" if chg_open >= 0 else "#e2674a"
         open_arr = "▲" if chg_open >= 0 else "▼"
         has_open = pd_.get("day_open", 0) > 0
         pnl_val  = float(row_data["P&L $"])
-        pnl_clr  = "#30d158" if pnl_val >= 0 else "#ff453a"
+        pnl_clr  = "#3fbf8f" if pnl_val >= 0 else "#e2674a"
         weight_w = min(100, int(float(row_data["Peso"]) * 100 * 4))  # scale for bar
 
         # RSI badge with background
         rsi_badge = ""
         if rsi is not None:
-            if rsi_clr in ("#30d158", "#86efac"):
-                rsi_bg = "48,209,88"
-            elif rsi_clr == "#ff453a":
-                rsi_bg = "255,69,58"
+            if rsi_clr in ("#3fbf8f", "#8fd9bb"):
+                rsi_bg = "63,191,143"
+            elif rsi_clr == "#e2674a":
+                rsi_bg = "226,103,74"
             else:
-                rsi_bg = "142,142,147"
+                rsi_bg = "143,139,130"
             rsi_badge = (
                 f'<span style="background:rgba({rsi_bg},.12);'
                 f'color:{rsi_clr};border:1px solid {rsi_clr}22;border-radius:5px;'
-                f'padding:1px 7px;font-size:0.68rem;font-family:DM Mono,monospace;'
+                f'padding:1px 7px;font-size:0.68rem;font-family:IBM Plex Mono,monospace;'
                 f'font-weight:700;">{rsi_txt}</span>'
             )
         vol_badge = (
-            f'<span style="color:#8e8e93;font-size:0.68rem;font-family:DM Mono,monospace;'
-            f'background:rgba(255,255,255,0.04);border-radius:5px;padding:1px 6px;">{vol_txt}</span>'
+            f'<span style="color:#8f8b82;font-size:0.68rem;font-family:IBM Plex Mono,monospace;'
+            f'background:rgba(236,232,223,0.04);border-radius:5px;padding:1px 6px;">{vol_txt}</span>'
             if vol_txt else ""
         )
 
         open_row = (
-            f'<div style="font-size:0.68rem;color:{open_clr};font-family:DM Mono,monospace;'
+            f'<div style="font-size:0.68rem;color:{open_clr};font-family:IBM Plex Mono,monospace;'
             f'margin-top:1px;opacity:.85;">{open_arr} {abs(chg_open):.2%} '
-            f'<span style="color:#636366;font-size:.6rem;">apertura</span></div>'
+            f'<span style="color:#6b6861;font-size:.6rem;">apertura</span></div>'
             if has_open else ""
         )
 
         badges_html = " ".join(b for b in [rsi_badge, chg1w_tag, sma_tag, vol_badge] if b)
 
         cards_html += (
-            f'<div class="mp-card" style="background:{bg};border:1px solid {brd};border-radius:18px;'
+            f'<div class="mp-card" style="background:{bg};border:1px solid {brd};border-radius:12px;'
             f'padding:16px 18px 14px;display:flex;flex-direction:column;gap:0;min-width:0;">'
             f'<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:2px;">'
             f'<div>'
-            f'<div style="font-family:DM Mono,monospace;font-weight:900;font-size:0.95rem;'
-            f'color:#ffffff;letter-spacing:0.2px;line-height:1;">{t}</div>'
-            f'<div style="font-family:DM Mono,monospace;font-size:1.5rem;font-weight:700;'
-            f'color:#fff;line-height:1.1;margin-top:3px;letter-spacing:-1px;">'
+            f'<div style="font-family:IBM Plex Mono,monospace;font-weight:900;font-size:0.95rem;'
+            f'color:#f2efe8;letter-spacing:0.2px;line-height:1;">{t}</div>'
+            f'<div style="font-family:IBM Plex Mono,monospace;font-size:1.5rem;font-weight:700;'
+            f'color:#f2efe8;line-height:1.1;margin-top:3px;letter-spacing:-1px;">'
             f'${price:,.2f}</div>'
             f'</div>'
             f'<div style="text-align:right;">'
-            f'<div style="font-family:DM Mono,monospace;font-size:1.3rem;font-weight:700;'
+            f'<div style="font-family:IBM Plex Mono,monospace;font-size:1.3rem;font-weight:700;'
             f'color:{prev_clr};line-height:1;">{prev_arr} {abs(chg_prev):.2%}</div>'
-            f'<div style="font-size:0.6rem;color:#636366;margin-top:1px;font-family:DM Mono,monospace;">'
+            f'<div style="font-size:0.6rem;color:#6b6861;margin-top:1px;font-family:IBM Plex Mono,monospace;">'
             f'vs cierre anterior</div>'
             f'{open_row}'
             f'</div>'
             f'</div>'
             f'{spark_svg}'
-            f'<div style="height:1px;background:rgba(255,255,255,0.05);margin:4px 0;"></div>'
+            f'<div style="height:1px;background:rgba(236,232,223,0.05);margin:4px 0;"></div>'
             f'<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:4px;">'
             f'{badges_html}'
             f'</div>'
             f'<div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;">'
             f'<div>'
-            f'<div style="font-size:0.62rem;color:#636366;font-family:DM Mono,monospace;'
+            f'<div style="font-size:0.62rem;color:#6b6861;font-family:IBM Plex Mono,monospace;'
             f'text-transform:uppercase;letter-spacing:.5px;">P&amp;L</div>'
-            f'<div style="font-family:DM Mono,monospace;font-weight:700;font-size:0.88rem;'
+            f'<div style="font-family:IBM Plex Mono,monospace;font-weight:700;font-size:0.88rem;'
             f'color:{pnl_clr};">${pnl_val:+,.2f}</div>'
             f'</div>'
             f'<div style="text-align:right;">'
-            f'<div style="font-size:0.62rem;color:#636366;font-family:DM Mono,monospace;'
+            f'<div style="font-size:0.62rem;color:#6b6861;font-family:IBM Plex Mono,monospace;'
             f'text-transform:uppercase;letter-spacing:.5px;">CARTERA</div>'
-            f'<div style="font-family:DM Mono,monospace;font-weight:700;font-size:0.88rem;'
-            f'color:#aeaeb2;">{float(row_data["Peso"]):.1%}</div>'
+            f'<div style="font-family:IBM Plex Mono,monospace;font-weight:700;font-size:0.88rem;'
+            f'color:#b4b0a6;">{float(row_data["Peso"]):.1%}</div>'
             f'</div>'
             f'</div>'
-            f'<div style="height:3px;background:rgba(255,255,255,0.05);border-radius:2px;margin-top:6px;overflow:hidden;">'
-            f'<div style="height:100%;width:{weight_w}%;background:linear-gradient(90deg,{clr},rgba(255,255,255,.1));'
+            f'<div style="height:3px;background:rgba(236,232,223,0.05);border-radius:2px;margin-top:6px;overflow:hidden;">'
+            f'<div style="height:100%;width:{weight_w}%;background:linear-gradient(90deg,{clr},rgba(236,232,223,.1));'
             f'border-radius:2px;transition:width .4s ease;"></div>'
             f'</div>'
             f'</div>'
@@ -3335,45 +3331,45 @@ def tab_dashboard() -> None:
             _pnl  = float(_rd["P&L $"])
             _pnlp = float(_rd["P&L %"])
             _peso = float(_rd["Peso"])
-            _dc   = "#30d158" if _pc >= 0 else "#ff453a"
+            _dc   = "#3fbf8f" if _pc >= 0 else "#e2674a"
             _pc_arr = "▲" if _pc >= 0 else "▼"
-            _pnl_c = "#30d158" if _pnl >= 0 else "#ff453a"
-            _rsi_c = ("#ff453a" if (_rsi or 50) >= 70 else
-                      "#30d158" if (_rsi or 50) <= 30 else "#8e8e93")
+            _pnl_c = "#3fbf8f" if _pnl >= 0 else "#e2674a"
+            _rsi_c = ("#e2674a" if (_rsi or 50) >= 70 else
+                      "#3fbf8f" if (_rsi or 50) <= 30 else "#8f8b82")
             _rsi_s = f"{_rsi:.0f}" if _rsi else "—"
             _tbl_rows += f"""
-<tr onmouseover="this.style.background='rgba(255,255,255,0.025)'"
+<tr onmouseover="this.style.background='rgba(236,232,223,0.025)'"
     onmouseout="this.style.background='transparent'"
-    style="border-bottom:1px solid rgba(255,255,255,0.04);transition:background .15s;">
-  <td style="padding:10px 16px;font-family:DM Mono,monospace;font-weight:800;
-             font-size:0.88rem;color:#0a84ff;white-space:nowrap;">{_tt}</td>
-  <td style="padding:10px 16px;font-family:DM Mono,monospace;font-weight:700;
-             font-size:0.88rem;color:#ffffff;white-space:nowrap;">${_pr:,.2f}</td>
-  <td style="padding:10px 12px;font-family:DM Mono,monospace;font-size:0.88rem;
+    style="border-bottom:1px solid rgba(236,232,223,0.04);transition:background .15s;">
+  <td style="padding:10px 16px;font-family:IBM Plex Mono,monospace;font-weight:800;
+             font-size:0.88rem;color:#6f9bd8;white-space:nowrap;">{_tt}</td>
+  <td style="padding:10px 16px;font-family:IBM Plex Mono,monospace;font-weight:700;
+             font-size:0.88rem;color:#f2efe8;white-space:nowrap;">${_pr:,.2f}</td>
+  <td style="padding:10px 12px;font-family:IBM Plex Mono,monospace;font-size:0.88rem;
              font-weight:700;color:{_dc};white-space:nowrap;">
     {_pc_arr} {abs(_pc):.2%}</td>
-  <td style="padding:10px 12px;font-family:DM Mono,monospace;font-size:0.84rem;
+  <td style="padding:10px 12px;font-family:IBM Plex Mono,monospace;font-size:0.84rem;
              font-weight:700;color:{_pnl_c};white-space:nowrap;">
     {_pnlp*100:+.2f}%</td>
-  <td style="padding:10px 12px;font-family:DM Mono,monospace;font-size:0.84rem;
+  <td style="padding:10px 12px;font-family:IBM Plex Mono,monospace;font-size:0.84rem;
              font-weight:700;color:{_rsi_c};white-space:nowrap;">RSI {_rsi_s}</td>
   <td style="padding:10px 16px;min-width:110px;">
     <div style="display:flex;align-items:center;gap:7px;">
-      <div style="flex:1;background:rgba(255,255,255,0.06);border-radius:3px;height:3px;">
+      <div style="flex:1;background:rgba(236,232,223,0.06);border-radius:3px;height:3px;">
         <div style="width:{min(100,_peso*100*4):.0f}%;height:100%;
-                    background:#0a84ff;border-radius:3px;"></div>
+                    background:#6f9bd8;border-radius:3px;"></div>
       </div>
-      <span style="font-size:0.74rem;color:#8e8e93;font-family:DM Mono,monospace;
+      <span style="font-size:0.74rem;color:#8f8b82;font-family:IBM Plex Mono,monospace;
                    white-space:nowrap;">{_peso:.1%}</span>
     </div>
   </td>
 </tr>"""
-        _th2 = ("padding:9px 16px;text-align:left;font-family:DM Mono,monospace;"
-                "font-size:0.67rem;font-weight:700;color:#636366;text-transform:uppercase;"
-                "letter-spacing:.9px;border-bottom:1px solid rgba(255,255,255,0.07);"
-                "background:rgba(255,255,255,0.025);white-space:nowrap;")
+        _th2 = ("padding:9px 16px;text-align:left;font-family:IBM Plex Mono,monospace;"
+                "font-size:0.67rem;font-weight:700;color:#6b6861;text-transform:uppercase;"
+                "letter-spacing:.9px;border-bottom:1px solid rgba(236,232,223,0.07);"
+                "background:rgba(236,232,223,0.025);white-space:nowrap;")
         st.markdown(f"""
-<div style="border-radius:16px;overflow:hidden;border:1px solid rgba(255,255,255,0.07);
+<div style="border-radius:10px;overflow:hidden;border:1px solid rgba(236,232,223,0.07);
             margin-bottom:16px;">
   <table style="width:100%;border-collapse:collapse;">
     <thead><tr>
@@ -3401,12 +3397,12 @@ def tab_dashboard() -> None:
     # ═══════════════════════════════════════════════════════════
     st.markdown(
         "<div style='font-size:0.72rem;font-weight:700;letter-spacing:1.2px;"
-        "color:#0a84ff;text-transform:uppercase;font-family:DM Mono,monospace;"
+        "color:#6f9bd8;text-transform:uppercase;font-family:IBM Plex Mono,monospace;"
         "margin:20px 0 10px;position:relative;padding-bottom:8px;"
-        "border-bottom:1px solid rgba(255,255,255,0.07);'>"
+        "border-bottom:1px solid rgba(236,232,223,0.07);'>"
         "MIS POSICIONES"
         "<div style='position:absolute;bottom:-1px;left:0;width:36px;height:2px;"
-        "background:linear-gradient(90deg,#0a84ff,rgba(10,132,255,0));border-radius:2px;'>"
+        "background:linear-gradient(90deg,#6f9bd8,rgba(111,155,216,0));border-radius:2px;'>"
         "</div></div>",
         unsafe_allow_html=True)
 
@@ -3427,19 +3423,19 @@ def tab_dashboard() -> None:
         _avg     = float(_rd["Cto. Prom."])
         _drift   = float(_rd.get("Drift", 0) or 0)
 
-        _pnl_rgb  = "48,209,88" if _pnl_pct >= 0 else "255,69,58"
-        _pnl_clr  = "#30d158"  if _pnl_pct >= 0 else "#ff453a"
-        _day_clr  = "#30d158"  if _day_pct >= 0 else "#ff453a"
+        _pnl_rgb  = "63,191,143" if _pnl_pct >= 0 else "226,103,74"
+        _pnl_clr  = "#3fbf8f"  if _pnl_pct >= 0 else "#e2674a"
+        _day_clr  = "#3fbf8f"  if _day_pct >= 0 else "#e2674a"
         _day_arr  = "▲"        if _day_pct >= 0 else "▼"
-        _drclr    = ("#30d158" if _drift > 0.005 else
-                     "#ff453a" if _drift < -0.005 else "#8e8e93")
+        _drclr    = ("#3fbf8f" if _drift > 0.005 else
+                     "#e2674a" if _drift < -0.005 else "#8f8b82")
 
         _mini = ""
         if len(_spark) >= 4:
             _ws, _hs = 80, 28
             _lo, _hi = min(_spark), max(_spark)
             _rng = _hi - _lo if _hi != _lo else 1.0
-            _sc  = "#30d158" if _day_pct >= 0 else "#ff453a"
+            _sc  = "#3fbf8f" if _day_pct >= 0 else "#e2674a"
             _fid = f"spf_{_t.replace('-','').replace('.','')}"
             _pts = " ".join(
                 f"{i*(_ws/(len(_spark)-1)):.1f},{_hs-(_v-_lo)/_rng*(_hs-3):.1f}"
@@ -3462,58 +3458,58 @@ def tab_dashboard() -> None:
 
         _pw = min(100, _peso * 100 * 4)
         _rows_pos += f"""
-<tr onmouseover="this.style.background='rgba(255,255,255,0.025)'"
+<tr onmouseover="this.style.background='rgba(236,232,223,0.025)'"
     onmouseout="this.style.background='transparent'"
-    style="border-bottom:1px solid rgba(255,255,255,0.04);transition:background .15s;">
+    style="border-bottom:1px solid rgba(236,232,223,0.04);transition:background .15s;">
   <td style="padding:12px 20px 12px 20px;white-space:nowrap;">
-    <div style="font-family:DM Mono,monospace;font-weight:800;font-size:0.88rem;
-                color:#0a84ff;background:rgba(10,132,255,.1);
-                border:1px solid rgba(10,132,255,.2);border-radius:6px;
+    <div style="font-family:IBM Plex Mono,monospace;font-weight:800;font-size:0.88rem;
+                color:#6f9bd8;background:rgba(111,155,216,.1);
+                border:1px solid rgba(111,155,216,.2);border-radius:6px;
                 padding:3px 10px;display:inline-block;">{_t}</div>
-    <div style="font-size:0.67rem;color:#636366;font-family:DM Mono,monospace;
+    <div style="font-size:0.67rem;color:#6b6861;font-family:IBM Plex Mono,monospace;
                 margin-top:3px;">{_shares:.4f} × ${_avg:,.2f}</div>
   </td>
   <td style="padding:10px 16px;">
-    {_mini if _mini else '<div style="width:80px;height:28px;background:rgba(255,255,255,0.025);border-radius:4px;"></div>'}
+    {_mini if _mini else '<div style="width:80px;height:28px;background:rgba(236,232,223,0.025);border-radius:4px;"></div>'}
   </td>
-  <td style="padding:10px 16px;font-family:DM Mono,monospace;font-weight:700;
-             font-size:0.9rem;color:#ffffff;white-space:nowrap;">${_price:,.2f}</td>
+  <td style="padding:10px 16px;font-family:IBM Plex Mono,monospace;font-weight:700;
+             font-size:0.9rem;color:#f2efe8;white-space:nowrap;">${_price:,.2f}</td>
   <td style="padding:10px 12px;white-space:nowrap;">
     <div style="background:rgba({_pnl_rgb},.1);color:{_pnl_clr};
                 border:1px solid rgba({_pnl_rgb},.22);border-radius:20px;
-                padding:3px 10px;font-family:DM Mono,monospace;
+                padding:3px 10px;font-family:IBM Plex Mono,monospace;
                 font-size:0.82rem;font-weight:700;display:inline-block;">
       {_pnl_pct*100:+.2f}%</div>
-    <div style="font-size:0.68rem;color:#636366;font-family:DM Mono,monospace;
+    <div style="font-size:0.68rem;color:#6b6861;font-family:IBM Plex Mono,monospace;
                 margin-top:2px;">${_pnl_usd:+,.2f}</div>
   </td>
-  <td style="padding:10px 12px;font-family:DM Mono,monospace;font-size:0.86rem;
+  <td style="padding:10px 12px;font-family:IBM Plex Mono,monospace;font-size:0.86rem;
              font-weight:700;color:{_day_clr};white-space:nowrap;">
     {_day_arr} {abs(_day_pct*100):.2f}%</td>
-  <td style="padding:10px 16px;font-family:DM Mono,monospace;font-size:0.86rem;
-             color:#ffffff;font-weight:600;white-space:nowrap;">${_valor:,.2f}</td>
+  <td style="padding:10px 16px;font-family:IBM Plex Mono,monospace;font-size:0.86rem;
+             color:#f2efe8;font-weight:600;white-space:nowrap;">${_valor:,.2f}</td>
   <td style="padding:10px 20px 10px 16px;min-width:130px;">
     <div style="display:flex;align-items:center;gap:8px;">
-      <div style="flex:1;background:rgba(255,255,255,0.06);border-radius:4px;
+      <div style="flex:1;background:rgba(236,232,223,0.06);border-radius:4px;
                   height:4px;overflow:hidden;min-width:60px;">
-        <div style="width:{_pw:.0f}%;height:100%;background:#0a84ff;border-radius:4px;"></div>
+        <div style="width:{_pw:.0f}%;height:100%;background:#6f9bd8;border-radius:4px;"></div>
       </div>
-      <span style="font-family:DM Mono,monospace;font-size:0.76rem;color:#8e8e93;
+      <span style="font-family:IBM Plex Mono,monospace;font-size:0.76rem;color:#8f8b82;
                    white-space:nowrap;min-width:38px;text-align:right;">
         {_peso*100:.1f}%</span>
     </div>
   </td>
-  <td style="padding:10px 20px 10px 12px;font-family:DM Mono,monospace;
+  <td style="padding:10px 20px 10px 12px;font-family:IBM Plex Mono,monospace;
              font-size:0.82rem;font-weight:600;color:{_drclr};white-space:nowrap;">
     {f'{_drift*100:+.1f}pp' if abs(_drift) > 0.001 else '—'}</td>
 </tr>"""
 
-    _th = ("padding:10px 16px;text-align:left;font-family:DM Mono,monospace;"
-           "font-size:0.67rem;font-weight:700;color:#636366;text-transform:uppercase;"
-           "letter-spacing:.9px;border-bottom:1px solid rgba(255,255,255,0.07);"
-           "background:rgba(255,255,255,0.025);white-space:nowrap;")
+    _th = ("padding:10px 16px;text-align:left;font-family:IBM Plex Mono,monospace;"
+           "font-size:0.67rem;font-weight:700;color:#6b6861;text-transform:uppercase;"
+           "letter-spacing:.9px;border-bottom:1px solid rgba(236,232,223,0.07);"
+           "background:rgba(236,232,223,0.025);white-space:nowrap;")
     st.markdown(f"""
-<div style="border-radius:20px;overflow:hidden;border:1px solid rgba(255,255,255,0.07);
+<div style="border-radius:20px;overflow:hidden;border:1px solid rgba(236,232,223,0.07);
             margin-bottom:8px;">
   <table style="width:100%;border-collapse:collapse;">
     <thead><tr>
@@ -3541,8 +3537,8 @@ def tab_dashboard() -> None:
 
     with _col_earn:
         st.markdown(
-            "<div style='font-size:0.7rem;font-weight:700;color:#aeaeb2;"
-            "letter-spacing:1px;text-transform:uppercase;font-family:DM Mono,monospace;"
+            "<div style='font-size:0.7rem;font-weight:700;color:#b4b0a6;"
+            "letter-spacing:1px;text-transform:uppercase;font-family:IBM Plex Mono,monospace;"
             "margin-bottom:10px;'>📅 Earnings</div>",
             unsafe_allow_html=True,
         )
@@ -3563,24 +3559,24 @@ def tab_dashboard() -> None:
                 if _dd < -7:
                     continue
                 if _dd < 0:
-                    _clr, _badge = "#636366", f"Hace {abs(_dd)}d"
+                    _clr, _badge = "#6b6861", f"Hace {abs(_dd)}d"
                 elif _dd == 0:
-                    _clr, _badge = "#ff453a", "¡Hoy!"
+                    _clr, _badge = "#e2674a", "¡Hoy!"
                 elif _dd <= 7:
-                    _clr, _badge = "#ffd60a", f"En {_dd}d"
+                    _clr, _badge = "#e3b23c", f"En {_dd}d"
                 else:
-                    _clr, _badge = "#0a84ff", f"En {_dd}d"
+                    _clr, _badge = "#6f9bd8", f"En {_dd}d"
                 st.markdown(
                     f"<div style='display:flex;justify-content:space-between;"
                     f"align-items:center;padding:8px 12px;"
-                    f"background:rgba(255,255,255,0.03);border-radius:10px;"
-                    f"border:1px solid rgba(255,255,255,0.06);margin-bottom:5px;'>"
-                    f"<span style='font-family:DM Mono,monospace;font-size:0.82rem;"
-                    f"color:#fff;font-weight:600;'>{_et}</span>"
+                    f"background:rgba(236,232,223,0.03);border-radius:10px;"
+                    f"border:1px solid rgba(236,232,223,0.06);margin-bottom:5px;'>"
+                    f"<span style='font-family:IBM Plex Mono,monospace;font-size:0.82rem;"
+                    f"color:#f2efe8;font-weight:600;'>{_et}</span>"
                     f"<div style='text-align:right;'>"
-                    f"<div style='font-family:DM Mono,monospace;font-size:0.78rem;"
+                    f"<div style='font-family:IBM Plex Mono,monospace;font-size:0.78rem;"
                     f"color:{_clr};font-weight:700;'>{_badge}</div>"
-                    f"<div style='font-size:0.62rem;color:#636366;'>"
+                    f"<div style='font-size:0.62rem;color:#6b6861;'>"
                     f"{_ed.strftime('%d %b %Y')}</div></div></div>",
                     unsafe_allow_html=True,
                 )
@@ -3589,8 +3585,8 @@ def tab_dashboard() -> None:
 
     with _col_div:
         st.markdown(
-            "<div style='font-size:0.7rem;font-weight:700;color:#aeaeb2;"
-            "letter-spacing:1px;text-transform:uppercase;font-family:DM Mono,monospace;"
+            "<div style='font-size:0.7rem;font-weight:700;color:#b4b0a6;"
+            "letter-spacing:1px;text-transform:uppercase;font-family:IBM Plex Mono,monospace;"
             "margin-bottom:10px;'>💰 Dividendos</div>",
             unsafe_allow_html=True,
         )
@@ -3606,27 +3602,27 @@ def tab_dashboard() -> None:
                 _inc  = _sh * _ann
                 _total_annual_income += _inc
                 st.markdown(
-                    f"<div style='padding:8px 12px;background:rgba(255,255,255,0.03);"
-                    f"border-radius:10px;border:1px solid rgba(255,255,255,0.06);"
+                    f"<div style='padding:8px 12px;background:rgba(236,232,223,0.03);"
+                    f"border-radius:10px;border:1px solid rgba(236,232,223,0.06);"
                     f"margin-bottom:5px;'>"
                     f"<div style='display:flex;justify-content:space-between;'>"
-                    f"<span style='font-family:DM Mono,monospace;font-size:0.82rem;"
-                    f"color:#fff;font-weight:600;'>{_dt}</span>"
-                    f"<span style='font-family:DM Mono,monospace;font-size:0.82rem;"
-                    f"color:#30d158;font-weight:700;'>{_dy:.2f}%</span></div>"
+                    f"<span style='font-family:IBM Plex Mono,monospace;font-size:0.82rem;"
+                    f"color:#f2efe8;font-weight:600;'>{_dt}</span>"
+                    f"<span style='font-family:IBM Plex Mono,monospace;font-size:0.82rem;"
+                    f"color:#3fbf8f;font-weight:700;'>{_dy:.2f}%</span></div>"
                     f"<div style='display:flex;gap:14px;margin-top:3px;'>"
-                    f"<span style='font-size:0.65rem;color:#636366;'>${_ann:.2f}/acción</span>"
-                    f"<span style='font-size:0.65rem;color:#636366;'>Ex-div: {_ex_s}</span>"
-                    + (f"<span style='font-size:0.65rem;color:#8e8e93;'>Ingreso: ${_inc:.2f}/año</span>" if _inc > 0 else "")
+                    f"<span style='font-size:0.65rem;color:#6b6861;'>${_ann:.2f}/acción</span>"
+                    f"<span style='font-size:0.65rem;color:#6b6861;'>Ex-div: {_ex_s}</span>"
+                    + (f"<span style='font-size:0.65rem;color:#8f8b82;'>Ingreso: ${_inc:.2f}/año</span>" if _inc > 0 else "")
                     + f"</div></div>",
                     unsafe_allow_html=True,
                 )
             if _total_annual_income > 0:
                 st.markdown(
                     f"<div style='margin-top:6px;padding:6px 12px;"
-                    f"background:rgba(48,209,88,0.06);border-radius:8px;"
-                    f"border:1px solid rgba(48,209,88,0.15);font-family:DM Mono,monospace;"
-                    f"font-size:0.75rem;color:#30d158;'>"
+                    f"background:rgba(63,191,143,0.06);border-radius:8px;"
+                    f"border:1px solid rgba(63,191,143,0.15);font-family:IBM Plex Mono,monospace;"
+                    f"font-size:0.75rem;color:#3fbf8f;'>"
                     f"Total ingreso anual: <b>${_total_annual_income:.2f}</b></div>",
                     unsafe_allow_html=True,
                 )
@@ -3640,12 +3636,12 @@ def tab_dashboard() -> None:
     if not txns.empty:
         recent = _sort_txns(txns).iloc[::-1].head(6)
         _act_style = {   # tipo: (color, rgb, icono, signo)
-            "BUY":        ("#30d158", "48,209,88",  "↑", "+"),
-            "SELL":       ("#ff453a", "255,69,58",  "↓", "-"),
-            "ADJUSTMENT": ("#ffb300", "255,179,0",  "⟳", ""),
-            "DIVIDEND":   ("#64d2ff", "100,210,255", "$", "+"),
-            "DEPOSIT":    ("#0a84ff", "10,132,255", "⇣", "+"),
-            "WITHDRAW":   ("#bf5af2", "191,90,242", "⇡", "-"),
+            "BUY":        ("#3fbf8f", "63,191,143",  "↑", "+"),
+            "SELL":       ("#e2674a", "226,103,74",  "↓", "-"),
+            "ADJUSTMENT": ("#e3b23c", "227,178,60",  "⟳", ""),
+            "DIVIDEND":   ("#7cc4d8", "124,196,216", "$", "+"),
+            "DEPOSIT":    ("#6f9bd8", "111,155,216", "⇣", "+"),
+            "WITHDRAW":   ("#b59cf0", "181,156,240", "⇡", "-"),
         }
         rows_html = ""
         for _, r in recent.iterrows():
@@ -3663,37 +3659,37 @@ def tab_dashboard() -> None:
                 monto = _sh * _px
             rows_html += f"""
 <div style="display:flex;justify-content:space-between;align-items:center;
-            padding:10px 0;border-bottom:1px solid rgba(255,255,255,0.04);">
+            padding:10px 0;border-bottom:1px solid rgba(236,232,223,0.04);">
   <div style="display:flex;align-items:center;gap:12px;">
     <div style="width:30px;height:30px;border-radius:50%;flex-shrink:0;
                 background:rgba({bg_rgb},0.12);display:flex;align-items:center;
                 justify-content:center;font-size:1rem;color:{clr};font-weight:700;">{icon}</div>
     <div>
-      <span style="font-family:DM Mono,monospace;font-weight:700;color:#ffffff;
+      <span style="font-family:IBM Plex Mono,monospace;font-weight:700;color:#f2efe8;
                    font-size:0.88rem;">{r["Ticker"]}</span>
-      <span style="font-size:0.76rem;color:#8e8e93;margin-left:8px;">
+      <span style="font-size:0.76rem;color:#8f8b82;margin-left:8px;">
         {_detail}{notes_s}
       </span>
     </div>
   </div>
   <div style="text-align:right;flex-shrink:0;">
-    <div style="font-family:DM Mono,monospace;font-weight:700;color:{clr};
+    <div style="font-family:IBM Plex Mono,monospace;font-weight:700;color:{clr};
                 font-size:0.88rem;">{sign}${monto:,.2f}</div>
-    <div style="font-size:0.7rem;color:#48484a;">{r["Date"].date()}</div>
+    <div style="font-size:0.7rem;color:#4a4844;">{r["Date"].date()}</div>
   </div>
 </div>"""
 
         st.markdown(f"""
 <div style="margin-top:16px;">
-  <div style="font-size:0.72rem;font-weight:700;letter-spacing:1.2px;color:#0a84ff;
-              text-transform:uppercase;font-family:DM Mono,monospace;margin-bottom:12px;
-              position:relative;padding-bottom:8px;border-bottom:1px solid rgba(255,255,255,0.07);">
+  <div style="font-size:0.72rem;font-weight:700;letter-spacing:1.2px;color:#6f9bd8;
+              text-transform:uppercase;font-family:IBM Plex Mono,monospace;margin-bottom:12px;
+              position:relative;padding-bottom:8px;border-bottom:1px solid rgba(236,232,223,0.07);">
     ACTIVIDAD RECIENTE
     <div style="position:absolute;bottom:-1px;left:0;width:36px;height:2px;
-                background:linear-gradient(90deg,#0a84ff,rgba(10,132,255,0));border-radius:2px;"></div>
+                background:linear-gradient(90deg,#6f9bd8,rgba(111,155,216,0));border-radius:2px;"></div>
   </div>
-  <div style="background:rgba(10,14,26,0.6);border:1px solid rgba(255,255,255,0.07);
-              border-radius:18px;padding:4px 20px 4px;
+  <div style="background:rgba(18,21,20,0.6);border:1px solid rgba(236,232,223,0.07);
+              border-radius:12px;padding:4px 20px 4px;
               box-shadow:0 4px 24px rgba(0,0,0,0.2);">
     {rows_html}
   </div>
@@ -4104,8 +4100,8 @@ def tab_editor() -> None:
 
         if is_sell and owned_now > 0:
             st.markdown(
-                f"<div style='font-size:0.72rem;color:#8e8e93;font-family:DM Mono,monospace;"
-                f"margin-bottom:4px;'>Tienes <b style='color:#ffffff'>{owned_now:.6f}</b> títulos — venta rápida:</div>",
+                f"<div style='font-size:0.72rem;color:#8f8b82;font-family:IBM Plex Mono,monospace;"
+                f"margin-bottom:4px;'>Tienes <b style='color:#f2efe8'>{owned_now:.6f}</b> títulos — venta rápida:</div>",
                 unsafe_allow_html=True)
             qb1, qb2, qb3, qb4 = st.columns(4)
             pcts = [(qb1,"25%",0.25),(qb2,"50%",0.50),(qb3,"75%",0.75),(qb4,"100% 🔴",1.0)]
@@ -4151,19 +4147,19 @@ def tab_editor() -> None:
         # Preview del impacto ANTES de confirmar
         monto = txn_price if is_cash else txn_shares * txn_price
         if monto > 0:
-            color_prev = {"BUY": "#30d158", "SELL": "#ff453a", "DIVIDEND": "#64d2ff",
-                          "DEPOSIT": "#0a84ff", "WITHDRAW": "#bf5af2"}[tipo]
+            color_prev = {"BUY": "#3fbf8f", "SELL": "#e2674a", "DIVIDEND": "#7cc4d8",
+                          "DEPOSIT": "#6f9bd8", "WITHDRAW": "#b59cf0"}[tipo]
             pct_pos = f" ({txn_shares/owned_now:.0%} de tu posición)" if is_sell and owned_now > 0 else ""
-            _what = (f"{TXN_LABELS[tipo]} de <b style='color:#ffffff'>{txn_ticker}</b>" if tipo == "DIVIDEND"
+            _what = (f"{TXN_LABELS[tipo]} de <b style='color:#f2efe8'>{txn_ticker}</b>" if tipo == "DIVIDEND"
                      else TXN_LABELS[tipo] if is_cash
                      else f"{TXN_LABELS[tipo]} &nbsp;·&nbsp; {txn_shares:.6f} títulos de "
-                          f"<b style='color:#ffffff'>{txn_ticker}</b>{pct_pos} &nbsp;·&nbsp; @ ${txn_price:.4f}")
+                          f"<b style='color:#f2efe8'>{txn_ticker}</b>{pct_pos} &nbsp;·&nbsp; @ ${txn_price:.4f}")
             st.markdown(f"""
-<div style="background:rgba(255,255,255,0.04);border-radius:10px;
-            padding:12px 14px;margin-top:8px;font-family:DM Mono,monospace;
-            font-size:0.85rem;border:1px solid rgba(255,255,255,0.07);">
+<div style="background:rgba(236,232,223,0.04);border-radius:10px;
+            padding:12px 14px;margin-top:8px;font-family:IBM Plex Mono,monospace;
+            font-size:0.85rem;border:1px solid rgba(236,232,223,0.07);">
   <span style="color:{color_prev};font-weight:700;">{_what}</span>
-  <br><span style="color:#aeaeb2;">Monto total: </span>
+  <br><span style="color:#b4b0a6;">Monto total: </span>
   <b style="color:{color_prev};">${monto:,.2f}</b>
 </div>""", unsafe_allow_html=True)
 
@@ -4357,7 +4353,7 @@ def tab_editor() -> None:
                     st.markdown("<br>", unsafe_allow_html=True)
                     st.markdown(
                         "<div style='font-size:0.62rem;font-weight:700;letter-spacing:2px;"
-                        "color:#636366;text-transform:uppercase;font-family:DM Mono,monospace;"
+                        "color:#6b6861;text-transform:uppercase;font-family:IBM Plex Mono,monospace;"
                         "margin-bottom:6px;'>POSICIONES CERRADAS (P&L REALIZADO)</div>",
                         unsafe_allow_html=True)
                     df_closed = pd.DataFrame(closed_rows).sort_values(
@@ -4378,10 +4374,10 @@ def tab_editor() -> None:
                         width="stretch",
                     )
                     total_closed_pnl = sum(r["P&L Real. $"] for r in closed_rows)
-                    clr = "#30d158" if total_closed_pnl >= 0 else "#ff453a"
+                    clr = "#3fbf8f" if total_closed_pnl >= 0 else "#e2674a"
                     st.markdown(
-                        f"<div style='font-family:DM Mono,monospace;font-size:0.82rem;"
-                        f"color:#aeaeb2;margin-top:4px;'>Total P&L realizado posiciones cerradas: "
+                        f"<div style='font-family:IBM Plex Mono,monospace;font-size:0.82rem;"
+                        f"color:#b4b0a6;margin-top:4px;'>Total P&L realizado posiciones cerradas: "
                         f"<b style='color:{clr};'>${total_closed_pnl:+,.2f}</b></div>",
                         unsafe_allow_html=True)
 
@@ -4398,10 +4394,10 @@ def tab_editor() -> None:
         with sub_tab_sync:
             section("SINCRONIZAR POSICIONES DESDE BROKER")
             st.markdown(
-                '<div style="background:rgba(255,179,0,0.08);border:1px solid rgba(255,179,0,0.25);'
+                '<div style="background:rgba(227,178,60,0.08);border:1px solid rgba(227,178,60,0.25);'
                 'border-radius:10px;padding:12px 16px;margin-bottom:16px;font-size:0.82rem;'
-                'color:#aeaeb2;">'
-                '⚡ <b style="color:#ffb300;">Corrección rápida sin tocar el historial.</b> '
+                'color:#b4b0a6;">'
+                '⚡ <b style="color:#e3b23c;">Corrección rápida sin tocar el historial.</b> '
                 'Ingresa los títulos y costo promedio exactamente como los muestra tu broker. '
                 'Se crea una transacción de tipo ADJUSTMENT que establece el estado correcto '
                 'manteniendo todo el historial anterior intacto.'
@@ -4461,9 +4457,9 @@ def tab_editor() -> None:
 
                 if not to_sync.empty:
                     st.markdown(
-                        f'<div style="background:rgba(48,209,88,0.07);border:1px solid rgba(48,209,88,0.2);'
+                        f'<div style="background:rgba(63,191,143,0.07);border:1px solid rgba(63,191,143,0.2);'
                         f'border-radius:8px;padding:10px 14px;margin:12px 0;font-size:0.82rem;">'
-                        f'Se aplicará ADJUSTMENT para <b style="color:#30d158;">'
+                        f'Se aplicará ADJUSTMENT para <b style="color:#3fbf8f;">'
                         f'{len(to_sync)} ticker{"s" if len(to_sync)>1 else ""}</b>: '
                         f'{", ".join(to_sync["Ticker"].tolist())}'
                         f'</div>',
@@ -4541,7 +4537,7 @@ def tab_editor() -> None:
 
                 total_w = sum(tw_updated.values())
                 ok = abs(total_w - 1.0) < 0.005
-                color = "#30d158" if ok else "#ff453a"
+                color = "#3fbf8f" if ok else "#e2674a"
                 st.markdown(
                     f"<p style='font-family:var(--mono); font-size:0.9rem; margin-top:10px;'>"
                     f"Total: <strong style='color:{color};'>{total_w:.1%}</strong> "
@@ -5376,7 +5372,7 @@ def _reb_manual_weights(hdf: pd.DataFrame, cur_w: dict) -> dict | None:
         st.rerun()
 
     with col_side:
-        clr = "#30d158" if ok else "#ff9f0a"
+        clr = "#3fbf8f" if ok else "#e8964a"
         if ok:
             msg = "✓ Suma 100%"
         elif total < 100:
@@ -5384,12 +5380,12 @@ def _reb_manual_weights(hdf: pd.DataFrame, cur_w: dict) -> dict | None:
         else:
             msg = f"Sobran {total - 100:.1f} puntos"
         st.markdown(
-            f"<div style='background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);"
-            f"border-radius:12px;padding:12px 16px;margin-bottom:10px;font-family:DM Mono,monospace;'>"
-            f"<div style='font-size:0.62rem;color:#8e8e93;letter-spacing:1px;'>TOTAL ASIGNADO</div>"
+            f"<div style='background:rgba(236,232,223,0.03);border:1px solid rgba(236,232,223,0.08);"
+            f"border-radius:12px;padding:12px 16px;margin-bottom:10px;font-family:IBM Plex Mono,monospace;'>"
+            f"<div style='font-size:0.62rem;color:#8f8b82;letter-spacing:1px;'>TOTAL ASIGNADO</div>"
             f"<div style='font-size:1.6rem;font-weight:700;color:{clr};line-height:1.2;'>{total:.1f}%</div>"
             f"<div style='font-size:0.74rem;color:{clr};'>{msg}</div>"
-            f"<div style='font-size:0.7rem;color:#8e8e93;margin-top:4px;'>{len(rows)} activos con peso</div>"
+            f"<div style='font-size:0.7rem;color:#8f8b82;margin-top:4px;'>{len(rows)} activos con peso</div>"
             f"</div>",
             unsafe_allow_html=True,
         )
@@ -5592,9 +5588,9 @@ def _reb_optimizer_panel(hdf: pd.DataFrame, bench: str, rf_rate: float) -> dict 
                      "Libre: ignora tu portafolio y calcula el ideal desde cero.")
             stability = _STABILITY_LEVELS[stab_lbl]
         st.markdown(
-            f"<div style='font-family:DM Mono,monospace;font-size:0.74rem;color:#8e8e93;'>"
-            f"Universo ({n} activos): <span style='color:#d1d1d6;'>{' · '.join(held)}</span>"
-            + (f" <span style='color:#30d158;'>+ {' · '.join(extra)}</span>" if extra else "")
+            f"<div style='font-family:IBM Plex Mono,monospace;font-size:0.74rem;color:#8f8b82;'>"
+            f"Universo ({n} activos): <span style='color:#d6d2c8;'>{' · '.join(held)}</span>"
+            + (f" <span style='color:#3fbf8f;'>+ {' · '.join(extra)}</span>" if extra else "")
             + "</div>", unsafe_allow_html=True)
 
         with st.expander("Opciones avanzadas"):
@@ -5688,10 +5684,10 @@ def _render_optimizer_summary(hdf: pd.DataFrame, rf_rate: float) -> None:
 
     k1, k2, k3, k4 = st.columns(4)
     with k1: kpi_card("Retorno esperado", f"{opt_ret:.1%}", "anual, estimado",
-                      accent="#30d158" if opt_ret > 0 else "#ff453a")
-    with k2: kpi_card("Volatilidad", f"{opt_vol:.1%}", "anual", accent="#ffd60a")
+                      accent="#3fbf8f" if opt_ret > 0 else "#e2674a")
+    with k2: kpi_card("Volatilidad", f"{opt_vol:.1%}", "anual", accent="#e3b23c")
     with k3: kpi_card("Sharpe", f"{opt_sharpe:.2f}", "retorno por unidad de riesgo",
-                      accent="#0a84ff")
+                      accent="#6f9bd8")
     with k4: kpi_card("Cambio propuesto", f"{st.session_state.get('opt_turnover', 0):.0%}",
                       f"del portafolio · {n_pos} posiciones")
     dropped = st.session_state.get("opt_dropped_by_limit", [])
@@ -5728,24 +5724,24 @@ def _render_optimizer_summary(hdf: pd.DataFrame, rf_rate: float) -> None:
             fig_ef.add_trace(go.Scatter(
                 x=[vol_d.get(t, 0) * 100 for t in valid_t], y=[mu_d.get(t, 0) * 100 for t in valid_t],
                 mode="markers+text", text=valid_t, textposition="top center",
-                marker=dict(color="#8e8e93", size=8, symbol="circle-open", line=dict(width=1.5)),
+                marker=dict(color="#8f8b82", size=8, symbol="circle-open", line=dict(width=1.5)),
                 name="Activos", hovertemplate="%{text}<br>Vol:%{x:.1f}% Ret:%{y:.1f}%<extra></extra>"))
             fig_ef.add_trace(go.Scatter(
                 x=[opt_vol * 100], y=[opt_ret * 100], mode="markers",
-                marker=dict(color="#30d158", size=18, symbol="star",
+                marker=dict(color="#3fbf8f", size=18, symbol="star",
                             line=dict(color="white", width=1.5)), name="Portafolio óptimo"))
             fig_ef.update_layout(
                 **_pl(), title="Frontera eficiente", height=360, hovermode="closest",
                 xaxis_title="Volatilidad (%)", yaxis_title="Retorno esperado (%)",
-                xaxis=dict(gridcolor="rgba(255,255,255,0.04)"),
-                yaxis=dict(gridcolor="rgba(255,255,255,0.04)"),
+                xaxis=dict(gridcolor="rgba(236,232,223,0.04)"),
+                yaxis=dict(gridcolor="rgba(236,232,223,0.04)"),
                 legend=dict(bgcolor="rgba(0,0,0,0)", orientation="h", y=-0.25))
             with g1:
                 st.plotly_chart(fig_ef, width="stretch", config=PLOTLY_CONFIG)
         if show_cl:
             sc_labels = st.session_state["smart_cluster_labels"]
             sc_mu, sc_vol = st.session_state["smart_cluster_mu"], st.session_state["smart_cluster_vol"]
-            ccols = ["#0a84ff", "#30d158", "#ffd60a", "#ff453a", "#a78bfa", "#fb923c", "#64d2ff", "#f472b6"]
+            ccols = ["#6f9bd8", "#3fbf8f", "#e3b23c", "#e2674a", "#b59cf0", "#e8964a", "#7cc4d8", "#e08fb5"]
             fig_sc = go.Figure()
             for k in sorted(set(sc_labels.values())):
                 tk = [t for t, lbl in sc_labels.items() if lbl == k and t in sc_mu]
@@ -5757,8 +5753,8 @@ def _render_optimizer_summary(hdf: pd.DataFrame, rf_rate: float) -> None:
             fig_sc.update_layout(
                 **_pl(), title="Grupos de activos parecidos (tamaño = peso)", height=360,
                 hovermode="closest", xaxis_title="Volatilidad (%)", yaxis_title="Retorno (%)",
-                xaxis=dict(gridcolor="rgba(255,255,255,0.04)"),
-                yaxis=dict(gridcolor="rgba(255,255,255,0.04)"),
+                xaxis=dict(gridcolor="rgba(236,232,223,0.04)"),
+                yaxis=dict(gridcolor="rgba(236,232,223,0.04)"),
                 legend=dict(bgcolor="rgba(0,0,0,0)", orientation="h", y=-0.25))
             with g2:
                 st.plotly_chart(fig_sc, width="stretch", config=PLOTLY_CONFIG)
@@ -6083,68 +6079,68 @@ def _render_swap_advisor(hdf: pd.DataFrame) -> None:
 
                     # Card visual state based on decision
                     if decision is True:
-                        card_border  = "rgba(48,209,88,0.45)"
-                        card_bg      = "rgba(48,209,88,0.04)"
-                        status_badge = ("<span style='background:rgba(48,209,88,0.15);"
-                                        "color:#30d158;padding:2px 10px;border-radius:20px;"
+                        card_border  = "rgba(63,191,143,0.45)"
+                        card_bg      = "rgba(63,191,143,0.04)"
+                        status_badge = ("<span style='background:rgba(63,191,143,0.15);"
+                                        "color:#3fbf8f;padding:2px 10px;border-radius:20px;"
                                         "font-size:0.7rem;font-weight:700;'>✅ ACEPTADO</span>")
                     elif decision is False:
-                        card_border  = "rgba(142,142,147,0.25)"
-                        card_bg      = "rgba(17,17,24,0.6)"
-                        status_badge = ("<span style='background:rgba(142,142,147,0.15);"
-                                        "color:#8e8e93;padding:2px 10px;border-radius:20px;"
+                        card_border  = "rgba(143,139,130,0.25)"
+                        card_bg      = "rgba(18,21,20,0.6)"
+                        status_badge = ("<span style='background:rgba(143,139,130,0.15);"
+                                        "color:#8f8b82;padding:2px 10px;border-radius:20px;"
                                         "font-size:0.7rem;font-weight:700;'>❌ RECHAZADO</span>")
                     else:
-                        card_border  = "rgba(255,255,255,0.08)"
-                        card_bg      = "rgba(22,22,31,0.85)"
-                        status_badge = ("<span style='background:rgba(255,214,10,0.15);"
-                                        "color:#ffd60a;padding:2px 10px;border-radius:20px;"
+                        card_border  = "rgba(236,232,223,0.08)"
+                        card_bg      = "rgba(20,23,22,0.85)"
+                        status_badge = ("<span style='background:rgba(227,178,60,0.15);"
+                                        "color:#e3b23c;padding:2px 10px;border-radius:20px;"
                                         "font-size:0.7rem;font-weight:700;'>⏳ PENDIENTE</span>")
 
                     # Pre-build buy panel HTML to avoid backslash in f-string
                     if buy_t:
                         buy_name_html  = (f"<div style='font-size:1.3rem;font-weight:800;"
-                                          f"color:#fff;font-family:DM Mono,monospace;'>"
+                                          f"color:#f2efe8;font-family:IBM Plex Mono,monospace;'>"
                                           f"{buy_t}</div>")
-                        buy_sig_html   = (f"<div style='font-size:0.78rem;color:#aeaeb2;"
+                        buy_sig_html   = (f"<div style='font-size:0.78rem;color:#b4b0a6;"
                                           f"margin-top:4px;'>{buy_sig}</div>")
-                        buy_score_clr  = "color:#30d158;"
-                        buy_score_html = (f"<div style='font-size:0.72rem;color:#8e8e93;"
+                        buy_score_clr  = "color:#3fbf8f;"
+                        buy_score_html = (f"<div style='font-size:0.72rem;color:#8f8b82;"
                                           f"margin-top:2px;'>Ret: {buy_ret_s} &nbsp;·&nbsp; "
                                           f"Score: <span style='{buy_score_clr}'>"
                                           f"{buy_score}</span></div>"
                                           if buy_score is not None else "")
                     else:
-                        buy_name_html  = ("<div style='font-size:0.85rem;color:#8e8e93;'>"
+                        buy_name_html  = ("<div style='font-size:0.85rem;color:#8f8b82;'>"
                                           "Sin candidato disponible</div>")
                         buy_sig_html   = ""
                         buy_score_html = ""
 
                     st.markdown(f"""
 <div style="background:{card_bg};border:1px solid {card_border};
-        border-radius:16px;padding:18px 20px;margin-bottom:6px;">
+        border-radius:10px;padding:18px 20px;margin-bottom:6px;">
   <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-<div style="font-size:0.62rem;font-weight:700;letter-spacing:2px;color:#636366;
-            text-transform:uppercase;font-family:DM Mono,monospace;">SWAP #{i+1}</div>
+<div style="font-size:0.62rem;font-weight:700;letter-spacing:2px;color:#6b6861;
+            text-transform:uppercase;font-family:IBM Plex Mono,monospace;">SWAP #{i+1}</div>
 {status_badge}
   </div>
   <div style="display:grid;grid-template-columns:1fr 40px 1fr;gap:12px;align-items:center;">
-<div style="background:rgba(255,69,58,0.07);border:1px solid rgba(255,69,58,0.2);
+<div style="background:rgba(226,103,74,0.07);border:1px solid rgba(226,103,74,0.2);
             border-radius:12px;padding:14px 16px;">
-  <div style="font-size:0.65rem;color:#ff453a;text-transform:uppercase;
-              letter-spacing:1px;font-family:DM Mono,monospace;margin-bottom:6px;">VENDER</div>
-  <div style="font-size:1.3rem;font-weight:800;color:#fff;
-              font-family:DM Mono,monospace;">{sell_t}</div>
-  <div style="font-size:0.78rem;color:#aeaeb2;margin-top:4px;">{sell_sig}</div>
-  <div style="font-size:0.72rem;color:#8e8e93;margin-top:2px;">
-    Ret: {sell_ret_s} &nbsp;·&nbsp; Score: <span style="color:#ff453a;">{sell_score}</span>
+  <div style="font-size:0.65rem;color:#e2674a;text-transform:uppercase;
+              letter-spacing:1px;font-family:IBM Plex Mono,monospace;margin-bottom:6px;">VENDER</div>
+  <div style="font-size:1.3rem;font-weight:800;color:#f2efe8;
+              font-family:IBM Plex Mono,monospace;">{sell_t}</div>
+  <div style="font-size:0.78rem;color:#b4b0a6;margin-top:4px;">{sell_sig}</div>
+  <div style="font-size:0.72rem;color:#8f8b82;margin-top:2px;">
+    Ret: {sell_ret_s} &nbsp;·&nbsp; Score: <span style="color:#e2674a;">{sell_score}</span>
   </div>
 </div>
-<div style="text-align:center;font-size:1.4rem;color:#636366;">→</div>
-<div style="background:rgba(48,209,88,0.07);border:1px solid rgba(48,209,88,0.2);
+<div style="text-align:center;font-size:1.4rem;color:#6b6861;">→</div>
+<div style="background:rgba(63,191,143,0.07);border:1px solid rgba(63,191,143,0.2);
             border-radius:12px;padding:14px 16px;">
-  <div style="font-size:0.65rem;color:#30d158;text-transform:uppercase;
-              letter-spacing:1px;font-family:DM Mono,monospace;margin-bottom:6px;">COMPRAR</div>
+  <div style="font-size:0.65rem;color:#3fbf8f;text-transform:uppercase;
+              letter-spacing:1px;font-family:IBM Plex Mono,monospace;margin-bottom:6px;">COMPRAR</div>
   {buy_name_html}
   {buy_sig_html}
   {buy_score_html}
@@ -6226,7 +6222,7 @@ def _render_swap_advisor(hdf: pd.DataFrame) -> None:
                         st.markdown("<br>", unsafe_allow_html=True)
                         st.markdown(
                             "<div style='font-size:0.62rem;font-weight:700;letter-spacing:2px;"
-                            "color:#636366;text-transform:uppercase;font-family:DM Mono,monospace;"
+                            "color:#6b6861;text-transform:uppercase;font-family:IBM Plex Mono,monospace;"
                             "margin-bottom:8px;'>LLEVAR AL OPTIMIZADOR</div>",
                             unsafe_allow_html=True)
                         st.caption(
@@ -6275,35 +6271,35 @@ def _render_rebalance_result(result: dict, new_capital: float = 0.0,
         comm = result.get("estimated_commissions", 0) or 0
         net = buys_tot - sells_tot + comm          # efectivo que hay que poner
         if net > 0.5:
-            cash_lbl, cash_val, cash_clr = "Efectivo a aportar", f"{D}{net:,.2f}", "#0a84ff"
+            cash_lbl, cash_val, cash_clr = "Efectivo a aportar", f"{D}{net:,.2f}", "#6f9bd8"
             cash_sub = (f"de tus {D}{new_capital:,.0f} nuevos" if new_capital > 0
                         else "no cubierto por las ventas")
         elif net < -0.5:
-            cash_lbl, cash_val, cash_clr = "Efectivo que sobra", f"{D}{-net:,.2f}", "#30d158"
+            cash_lbl, cash_val, cash_clr = "Efectivo que sobra", f"{D}{-net:,.2f}", "#3fbf8f"
             cash_sub = "queda libre tras operar"
         else:
-            cash_lbl, cash_val, cash_clr = "Efectivo neto", f"{D}0", "#8e8e93"
+            cash_lbl, cash_val, cash_clr = "Efectivo neto", f"{D}0", "#8f8b82"
             cash_sub = "las ventas pagan las compras"
 
         def _stat(label, value, sub, clr):
-            return (f"<div style='flex:1;min-width:150px;background:rgba(255,255,255,0.03);"
-                    f"border:1px solid rgba(255,255,255,0.08);border-radius:12px;padding:12px 16px;'>"
-                    f"<div style='font-size:0.6rem;letter-spacing:1px;color:#8e8e93;"
+            return (f"<div style='flex:1;min-width:150px;background:rgba(236,232,223,0.03);"
+                    f"border:1px solid rgba(236,232,223,0.08);border-radius:12px;padding:12px 16px;'>"
+                    f"<div style='font-size:0.6rem;letter-spacing:1px;color:#8f8b82;"
                     f"text-transform:uppercase;'>{label}</div>"
                     f"<div style='font-size:1.25rem;font-weight:700;color:{clr};line-height:1.3;'>{value}</div>"
-                    f"<div style='font-size:0.68rem;color:#636366;'>{sub}</div></div>")
+                    f"<div style='font-size:0.68rem;color:#6b6861;'>{sub}</div></div>")
 
         st.markdown(
-            "<div style='display:flex;gap:10px;flex-wrap:wrap;font-family:DM Mono,monospace;"
+            "<div style='display:flex;gap:10px;flex-wrap:wrap;font-family:IBM Plex Mono,monospace;"
             "margin-bottom:12px;'>"
             + _stat("Vender", f"{D}{sells_tot:,.2f}",
-                    f"{len(sells)} orden{'es' if len(sells) != 1 else ''}", "#ff453a" if sells else "#8e8e93")
+                    f"{len(sells)} orden{'es' if len(sells) != 1 else ''}", "#e2674a" if sells else "#8f8b82")
             + _stat("Comprar", f"{D}{buys_tot:,.2f}",
-                    f"{len(buys)} orden{'es' if len(buys) != 1 else ''}", "#30d158" if buys else "#8e8e93")
+                    f"{len(buys)} orden{'es' if len(buys) != 1 else ''}", "#3fbf8f" if buys else "#8f8b82")
             + _stat(cash_lbl, cash_val, cash_sub, cash_clr)
             + _stat("Rotación", f"{result['turnover']:.1%}",
                     (f"comisiones {D}{comm:,.2f}" if comm > 0 else "del portafolio que se vende"),
-                    "#ffd60a")
+                    "#e3b23c")
             + "</div>",
             unsafe_allow_html=True,
         )
@@ -6313,43 +6309,43 @@ def _render_rebalance_result(result: dict, new_capital: float = 0.0,
         rows_html = ""
         for i, t in enumerate(orders, 1):
             sell = t["Acción"] == "SELL"
-            clr, rgb = ("#ff453a", "255,69,58") if sell else ("#30d158", "48,209,88")
+            clr, rgb = ("#e2674a", "226,103,74") if sell else ("#3fbf8f", "63,191,143")
             wa, wo = t["Peso Actual"], t["Peso Objetivo"]
-            bar = (f"<div style='position:relative;height:6px;background:rgba(255,255,255,0.06);"
+            bar = (f"<div style='position:relative;height:6px;background:rgba(236,232,223,0.06);"
                    f"border-radius:3px;margin-top:4px;min-width:90px;'>"
                    f"<div style='position:absolute;left:0;top:0;height:6px;border-radius:3px;"
-                   f"width:{wa / max_w * 100:.0f}%;background:rgba(142,142,147,0.55);'></div>"
+                   f"width:{wa / max_w * 100:.0f}%;background:rgba(143,139,130,0.55);'></div>"
                    f"<div style='position:absolute;top:-2px;height:10px;width:2px;"
                    f"left:{min(wo / max_w * 100, 99):.0f}%;background:{clr};'></div></div>")
             rows_html += (
-                f"<tr style='border-bottom:1px solid rgba(255,255,255,0.05);'>"
-                f"<td style='padding:9px 10px;color:#636366;'>{i}</td>"
+                f"<tr style='border-bottom:1px solid rgba(236,232,223,0.05);'>"
+                f"<td style='padding:9px 10px;color:#6b6861;'>{i}</td>"
                 f"<td style='padding:9px 10px;'><span style='background:rgba({rgb},0.14);color:{clr};"
                 f"border-radius:6px;padding:3px 9px;font-weight:700;font-size:0.72rem;'>"
                 f"{'VENDER' if sell else 'COMPRAR'}</span></td>"
-                f"<td style='padding:9px 10px;color:#fff;font-weight:700;'>{t['Ticker']}</td>"
+                f"<td style='padding:9px 10px;color:#f2efe8;font-weight:700;'>{t['Ticker']}</td>"
                 f"<td style='padding:9px 10px;text-align:right;color:{clr};font-weight:700;'>"
                 f"{D}{abs(t['Delta USD']):,.2f}</td>"
-                f"<td style='padding:9px 10px;text-align:right;color:#d1d1d6;'>{abs(t.get('Acciones', 0)):.4f}</td>"
-                f"<td style='padding:9px 10px;text-align:right;color:#8e8e93;'>{D}{t['Precio']:,.2f}</td>"
-                f"<td style='padding:9px 10px;color:#d1d1d6;white-space:nowrap;'>"
-                f"{wa:.1%} → <b style='color:#fff;'>{wo:.1%}</b>{bar}</td>"
-                f"<td style='padding:9px 10px;color:#8e8e93;font-family:DM Sans,sans-serif;"
+                f"<td style='padding:9px 10px;text-align:right;color:#d6d2c8;'>{abs(t.get('Acciones', 0)):.4f}</td>"
+                f"<td style='padding:9px 10px;text-align:right;color:#8f8b82;'>{D}{t['Precio']:,.2f}</td>"
+                f"<td style='padding:9px 10px;color:#d6d2c8;white-space:nowrap;'>"
+                f"{wa:.1%} → <b style='color:#f2efe8;'>{wo:.1%}</b>{bar}</td>"
+                f"<td style='padding:9px 10px;color:#8f8b82;font-family:Instrument Sans,sans-serif;"
                 f"font-size:0.74rem;'>{_why(t)}</td></tr>"
             )
-        th = ("padding:8px 10px;font-size:0.62rem;letter-spacing:.8px;color:#636366;"
+        th = ("padding:8px 10px;font-size:0.62rem;letter-spacing:.8px;color:#6b6861;"
               "text-transform:uppercase;font-weight:700;white-space:nowrap;")
         st.markdown(
-            "<div style='overflow-x:auto;border:1px solid rgba(255,255,255,0.08);border-radius:14px;'>"
-            "<table style='width:100%;border-collapse:collapse;font-family:DM Mono,monospace;"
-            "font-size:0.8rem;'><thead><tr style='background:rgba(255,255,255,0.03);'>"
+            "<div style='overflow-x:auto;border:1px solid rgba(236,232,223,0.08);border-radius:10px;'>"
+            "<table style='width:100%;border-collapse:collapse;font-family:IBM Plex Mono,monospace;"
+            "font-size:0.8rem;'><thead><tr style='background:rgba(236,232,223,0.03);'>"
             f"<th style='{th}text-align:left;'>#</th><th style='{th}text-align:left;'>Orden</th>"
             f"<th style='{th}text-align:left;'>Ticker</th><th style='{th}text-align:right;'>Monto USD</th>"
             f"<th style='{th}text-align:right;'>Títulos</th><th style='{th}text-align:right;'>Precio</th>"
             f"<th style='{th}text-align:left;'>Peso: hoy → objetivo</th>"
             f"<th style='{th}text-align:left;'>Motivo</th></tr></thead>"
             f"<tbody>{rows_html}</tbody></table></div>"
-            "<div style='font-size:0.68rem;color:#636366;margin:6px 2px 12px;'>"
+            "<div style='font-size:0.68rem;color:#6b6861;margin:6px 2px 12px;'>"
             "Ejecuta primero las ventas y luego las compras. En tu broker captura el "
             "<b>Monto USD</b> (o los títulos si no acepta montos). La marca de color en la barra "
             "es el peso objetivo.</div>",
@@ -6416,10 +6412,10 @@ def _render_rebalance_result(result: dict, new_capital: float = 0.0,
         with st.expander(f"📌 Sin cambio — {len(holds)} posición{'es' if len(holds) != 1 else ''}"):
             st.markdown("".join(
                 f"<div style='display:flex;justify-content:space-between;gap:12px;padding:6px 0;"
-                f"border-bottom:1px solid rgba(255,255,255,0.04);font-family:DM Mono,monospace;"
-                f"font-size:0.8rem;'><span style='font-weight:700;color:#fff;min-width:70px;'>{t['Ticker']}</span>"
-                f"<span style='color:#8e8e93;flex:1;'>{_why(t)}</span>"
-                f"<span style='color:#aeaeb2;'>{t['Peso Actual']:.1%} → {t['Peso Objetivo']:.1%}</span></div>"
+                f"border-bottom:1px solid rgba(236,232,223,0.04);font-family:IBM Plex Mono,monospace;"
+                f"font-size:0.8rem;'><span style='font-weight:700;color:#f2efe8;min-width:70px;'>{t['Ticker']}</span>"
+                f"<span style='color:#8f8b82;flex:1;'>{_why(t)}</span>"
+                f"<span style='color:#b4b0a6;'>{t['Peso Actual']:.1%} → {t['Peso Objetivo']:.1%}</span></div>"
                 for t in holds), unsafe_allow_html=True)
 
     # ── Pesos: hoy vs objetivo (barras horizontales: caben 10, 20 o más activos) ──
@@ -6428,11 +6424,11 @@ def _render_rebalance_result(result: dict, new_capital: float = 0.0,
     fig_ba = go.Figure()
     fig_ba.add_trace(go.Bar(
         name="Hoy", y=all_t, x=[cw.get(t, 0) * 100 for t in all_t], orientation="h",
-        marker_color="rgba(142,142,147,0.6)",
+        marker_color="rgba(143,139,130,0.6)",
         hovertemplate="%{y}: %{x:.1f}%<extra>Hoy</extra>"))
     fig_ba.add_trace(go.Bar(
         name="Objetivo", y=all_t, x=[tw.get(t, 0) * 100 for t in all_t], orientation="h",
-        marker_color="#0a84ff",
+        marker_color="#6f9bd8",
         hovertemplate="%{y}: %{x:.1f}%<extra>Objetivo</extra>"))
     _ba_layout = dict(PLOTLY_LAYOUT)
     _ba_layout.update({
@@ -6739,56 +6735,56 @@ def _fmt_big(n) -> str:
 def _analyst_badge(key: str) -> str:
     k = (key or "").lower()
     if "strong_buy" in k or "strongbuy" in k:
-        return ("🟢", "STRONG BUY",  "#30d158")
+        return ("🟢", "STRONG BUY",  "#3fbf8f")
     elif "buy" in k:
-        return ("🟢", "BUY",         "#86efac")
+        return ("🟢", "BUY",         "#8fd9bb")
     elif "hold" in k or "neutral" in k:
-        return ("🟡", "HOLD",        "#ffd60a")
+        return ("🟡", "HOLD",        "#e3b23c")
     elif "underperform" in k:
-        return ("🔴", "UNDERPERFORM","#fb923c")
+        return ("🔴", "UNDERPERFORM","#e8964a")
     elif "sell" in k:
-        return ("🔴", "SELL",        "#ff453a")
-    return ("⚪", "—", "#8e8e93")
+        return ("🔴", "SELL",        "#e2674a")
+    return ("⚪", "—", "#8f8b82")
 
 
 def _score_color(s: int) -> str:
-    if s >= 70: return "#30d158"
-    if s >= 50: return "#ffd60a"
-    return "#ff453a"
+    if s >= 70: return "#3fbf8f"
+    if s >= 50: return "#e3b23c"
+    return "#e2674a"
 
 
 def _render_candidate_card(d: dict, idx: int) -> None:
     """Renderiza una tarjeta de candidato con análisis completo."""
     is_selected = set(_opt_extra_list())
     selected    = d["ticker"] in is_selected
-    border_c    = "#30d158" if selected else "rgba(255,255,255,0.07)"
+    border_c    = "#3fbf8f" if selected else "rgba(236,232,223,0.07)"
     score_c     = _score_color(d["score_total"])
     emoji_k, label_k, color_k = _analyst_badge(d.get("analyst_key",""))
-    chg_color   = "#30d158" if d["change_1d"] >= 0 else "#ff453a"
+    chg_color   = "#3fbf8f" if d["change_1d"] >= 0 else "#e2674a"
     chg_sign    = "▲" if d["change_1d"] >= 0 else "▼"
 
     st.markdown(f"""
-    <div style="background:rgba(22,22,31,0.9); border:1.5px solid {border_c};
-                border-radius:18px; padding:20px 22px; margin-bottom:18px;
+    <div style="background:rgba(20,23,22,0.9); border:1.5px solid {border_c};
+                border-radius:12px; padding:20px 22px; margin-bottom:18px;
                 transition: border-color 0.2s;">
 
       <!-- HEADER -->
       <div style="display:flex; align-items:flex-start; justify-content:space-between;
                   margin-bottom:14px;">
         <div>
-          <span style="font-size:1.4rem; font-weight:800; color:#fff;
-                       font-family:'DM Mono',monospace; letter-spacing:-0.5px;">
+          <span style="font-size:1.4rem; font-weight:800; color:#f2efe8;
+                       font-family:'IBM Plex Mono',monospace; letter-spacing:-0.5px;">
             {d['ticker']}
           </span>
-          <span style="font-size:0.8rem; color:#aeaeb2; margin-left:10px;">
+          <span style="font-size:0.8rem; color:#b4b0a6; margin-left:10px;">
             {d['name'][:35]}{"…" if len(d['name'])>35 else ""}
           </span><br>
-          <span style="font-size:0.75rem; color:#8e8e93;">{d['sector']} · {d['industry'][:30]}</span>
+          <span style="font-size:0.75rem; color:#8f8b82;">{d['sector']} · {d['industry'][:30]}</span>
         </div>
         <div style="text-align:right;">
-          <div style="font-size:1.3rem; font-weight:700; color:#fff;
-                      font-family:'DM Mono',monospace;">${d['price']:,.2f}</div>
-          <div style="font-size:0.85rem; color:{chg_color}; font-family:'DM Mono',monospace;">
+          <div style="font-size:1.3rem; font-weight:700; color:#f2efe8;
+                      font-family:'IBM Plex Mono',monospace;">${d['price']:,.2f}</div>
+          <div style="font-size:0.85rem; color:{chg_color}; font-family:'IBM Plex Mono',monospace;">
             {chg_sign} {abs(d['change_1d']):.2%} {price_day_label().lower()}
           </div>
         </div>
@@ -6797,33 +6793,33 @@ def _render_candidate_card(d: dict, idx: int) -> None:
       <!-- SCORES -->
       <div style="display:grid; grid-template-columns:repeat(4,1fr); gap:10px;
                   margin-bottom:16px;">
-        <div style="background:rgba(255,255,255,0.04); border-radius:10px;
+        <div style="background:rgba(236,232,223,0.04); border-radius:10px;
                     padding:8px 10px; text-align:center;">
-          <div style="font-size:0.65rem; color:#8e8e93; text-transform:uppercase;
-                      font-family:'DM Mono',monospace; margin-bottom:3px;">Score Total</div>
+          <div style="font-size:0.65rem; color:#8f8b82; text-transform:uppercase;
+                      font-family:'IBM Plex Mono',monospace; margin-bottom:3px;">Score Total</div>
           <div style="font-size:1.4rem; font-weight:800; color:{score_c};
-                      font-family:'DM Mono',monospace;">{d['score_total']}</div>
+                      font-family:'IBM Plex Mono',monospace;">{d['score_total']}</div>
         </div>
-        <div style="background:rgba(255,255,255,0.04); border-radius:10px;
+        <div style="background:rgba(236,232,223,0.04); border-radius:10px;
                     padding:8px 10px; text-align:center;">
-          <div style="font-size:0.65rem; color:#8e8e93; text-transform:uppercase;
-                      font-family:'DM Mono',monospace; margin-bottom:3px;">Fundamental</div>
+          <div style="font-size:0.65rem; color:#8f8b82; text-transform:uppercase;
+                      font-family:'IBM Plex Mono',monospace; margin-bottom:3px;">Fundamental</div>
           <div style="font-size:1.2rem; font-weight:700; color:{_score_color(d['score_fund'])};
-                      font-family:'DM Mono',monospace;">{d['score_fund']}</div>
+                      font-family:'IBM Plex Mono',monospace;">{d['score_fund']}</div>
         </div>
-        <div style="background:rgba(255,255,255,0.04); border-radius:10px;
+        <div style="background:rgba(236,232,223,0.04); border-radius:10px;
                     padding:8px 10px; text-align:center;">
-          <div style="font-size:0.65rem; color:#8e8e93; text-transform:uppercase;
-                      font-family:'DM Mono',monospace; margin-bottom:3px;">Analistas</div>
+          <div style="font-size:0.65rem; color:#8f8b82; text-transform:uppercase;
+                      font-family:'IBM Plex Mono',monospace; margin-bottom:3px;">Analistas</div>
           <div style="font-size:1.2rem; font-weight:700; color:{_score_color(d['score_analyst'])};
-                      font-family:'DM Mono',monospace;">{d['score_analyst']}</div>
+                      font-family:'IBM Plex Mono',monospace;">{d['score_analyst']}</div>
         </div>
-        <div style="background:rgba(255,255,255,0.04); border-radius:10px;
+        <div style="background:rgba(236,232,223,0.04); border-radius:10px;
                     padding:8px 10px; text-align:center;">
-          <div style="font-size:0.65rem; color:#8e8e93; text-transform:uppercase;
-                      font-family:'DM Mono',monospace; margin-bottom:3px;">Histórico</div>
+          <div style="font-size:0.65rem; color:#8f8b82; text-transform:uppercase;
+                      font-family:'IBM Plex Mono',monospace; margin-bottom:3px;">Histórico</div>
           <div style="font-size:1.2rem; font-weight:700; color:{_score_color(d['score_hist'])};
-                      font-family:'DM Mono',monospace;">{d['score_hist']}</div>
+                      font-family:'IBM Plex Mono',monospace;">{d['score_hist']}</div>
         </div>
       </div>
     </div>
@@ -6882,11 +6878,11 @@ def _render_candidate_card(d: dict, idx: int) -> None:
                 sell_w = 100 - buy_w - hold_w
                 st.markdown(
                     f'<div style="display:flex; height:10px; border-radius:5px; overflow:hidden; margin-top:8px;">'
-                    f'<div style="width:{buy_w}%;  background:#30d158;"></div>'
-                    f'<div style="width:{hold_w}%; background:#ffd60a;"></div>'
-                    f'<div style="width:{sell_w}%; background:#ff453a;"></div>'
+                    f'<div style="width:{buy_w}%;  background:#3fbf8f;"></div>'
+                    f'<div style="width:{hold_w}%; background:#e3b23c;"></div>'
+                    f'<div style="width:{sell_w}%; background:#e2674a;"></div>'
                     f'</div>'
-                    f'<div style="font-size:0.72rem; color:#8e8e93; margin-top:4px; font-family:var(--mono);">'
+                    f'<div style="font-size:0.72rem; color:#8f8b82; margin-top:4px; font-family:var(--mono);">'
                     f'🟢 {d["buy"]} compra &nbsp; 🟡 {d["hold"]} mantener &nbsp; 🔴 {d["sell"]} vender'
                     f'</div>', unsafe_allow_html=True
                 )
@@ -6908,7 +6904,7 @@ def _render_candidate_card(d: dict, idx: int) -> None:
             st.markdown("**📈 Rendimiento Histórico**")
             def _ret_badge(v):
                 if v is None: return "—"
-                c = "#30d158" if v > 0 else "#ff453a"
+                c = "#3fbf8f" if v > 0 else "#e2674a"
                 return f'<span style="color:{c}; font-family:var(--mono);">{v:+.1f}%</span>'
 
             st.markdown(
@@ -6919,7 +6915,7 @@ def _render_candidate_card(d: dict, idx: int) -> None:
                 f"- **Volatilidad 1A**: `{d['vol_1y'] or '—'}%`<br>"
                 f"- **Sharpe 1A**: `{d['sharpe_1y'] or '—'}`<br>"
                 f"- **Max Drawdown**: "
-                + (f'<span style="color:#ff453a;font-family:var(--mono);">'
+                + (f'<span style="color:#e2674a;font-family:var(--mono);">'
                    f'{d["max_dd_1y"]}%</span>' if d["max_dd_1y"] is not None else "—"),
                 unsafe_allow_html=True,
             )
@@ -6944,10 +6940,10 @@ def _render_opt_extra_bar(key: str) -> None:
     with c1:
         if extra:
             chips = " ".join(
-                f"<span style='background:rgba(10,132,255,0.15);border:1px solid rgba(10,132,255,0.4);"
-                f"border-radius:20px;padding:3px 12px;font-family:DM Mono,monospace;font-weight:700;"
-                f"font-size:0.78rem;color:#0a84ff;'>{t}</span>" for t in extra)
-            st.markdown(f"<div style='line-height:2.1;'><span style='color:#8e8e93;font-size:0.8rem;'>"
+                f"<span style='background:rgba(111,155,216,0.15);border:1px solid rgba(111,155,216,0.4);"
+                f"border-radius:20px;padding:3px 12px;font-family:IBM Plex Mono,monospace;font-weight:700;"
+                f"font-size:0.78rem;color:#6f9bd8;'>{t}</span>" for t in extra)
+            st.markdown(f"<div style='line-height:2.1;'><span style='color:#8f8b82;font-size:0.8rem;'>"
                         f"Ya en el Optimizador ({len(extra)}):</span> {chips}</div>",
                         unsafe_allow_html=True)
         else:
@@ -7305,9 +7301,9 @@ def compute_position_returns(txns: pd.DataFrame, prices_df: pd.DataFrame,
     return curves, summary
 
 
-_POS_COLORS = ["#0a84ff", "#30d158", "#ffd60a", "#bf5af2", "#ff9f0a", "#64d2ff", "#ff375f",
-               "#a78bfa", "#4ade80", "#f472b6", "#fb923c", "#38bdf8", "#facc15", "#c084fc",
-               "#ff453a", "#67e8f9"]
+_POS_COLORS = ["#6f9bd8", "#3fbf8f", "#e3b23c", "#b59cf0", "#e8964a", "#7cc4d8", "#d9577a",
+               "#b59cf0", "#6fd0a8", "#e08fb5", "#e8964a", "#7cc4d8", "#ecc45f", "#c9a8f5",
+               "#e2674a", "#9ad6e0"]
 
 
 def _render_position_returns(txns: pd.DataFrame, tickers: list[str], bench: str,
@@ -7336,14 +7332,14 @@ def _render_position_returns(txns: pd.DataFrame, tickers: list[str], bench: str,
     with k1: kpi_card("Acciones en tu historial", f"{n_all}",
                       f"{n_open} abiertas · {n_all - n_open} cerradas")
     with k2: kpi_card("Con ganancia", f"{winners} de {n_all}", f"{winners / n_all:.0%} de aciertos",
-                      accent="#30d158" if winners * 2 >= n_all else "#ff453a")
+                      accent="#3fbf8f" if winners * 2 >= n_all else "#e2674a")
     with k3: kpi_card("Mejor", f"{best['Ticker']} {best['Rendimiento']:+.0f}%",
-                      f"peor: {worst['Ticker']} {worst['Rendimiento']:+.0f}%", accent="#30d158")
+                      f"peor: {worst['Ticker']} {worst['Rendimiento']:+.0f}%", accent="#3fbf8f")
     with k4:
         if beat is not None:
             kpi_card(f"Le ganaron a {bench}", f"{beat} de {n_all}",
                      "en los mismos días que las tuviste",
-                     accent="#30d158" if beat * 2 >= n_all else "#ff453a")
+                     accent="#3fbf8f" if beat * 2 >= n_all else "#e2674a")
         else:
             kpi_card(f"Vs {bench}", "—", "sin datos del benchmark")
 
@@ -7384,7 +7380,7 @@ def _render_position_returns(txns: pd.DataFrame, tickers: list[str], bench: str,
                 x=x, y=y, name=f"{t} {s.iloc[-1]:+.0f}%", mode="lines", connectgaps=False,
                 line=dict(color=clr, width=1.6 if closed else 2.2, dash="dot" if closed else "solid"),
                 hovertemplate=f"<b>{t}</b> %{{y:+.1f}}%<extra></extra>"))
-        fig.add_hline(y=0, line_width=1, line_color="rgba(255,255,255,0.25)")
+        fig.add_hline(y=0, line_width=1, line_color="rgba(236,232,223,0.25)")
         _lay = dict(PLOTLY_LAYOUT)
         _lay.update({"height": 420, "hovermode": "x unified" if not aligned else "closest",
                      "yaxis_title": "Rendimiento desde tu compra (%)",
@@ -7514,8 +7510,8 @@ def tab_performance() -> None:
         if first_txn_date:
             days_since = (_today_mx() - first_txn_date).days
             st.markdown(
-                f"<div style='font-family:var(--mono);font-size:0.82rem;color:#aeaeb2;padding-top:28px;'>"
-                f"Primera compra: <b style='color:#ffffff'>{first_txn_date}</b>"
+                f"<div style='font-family:var(--mono);font-size:0.82rem;color:#b4b0a6;padding-top:28px;'>"
+                f"Primera compra: <b style='color:#f2efe8'>{first_txn_date}</b>"
                 f"&nbsp;·&nbsp;{days_since} días</div>",
                 unsafe_allow_html=True,
             )
@@ -7656,14 +7652,14 @@ def tab_performance() -> None:
     with mk2: kpi_card("Valor actual", f"{_cur}${_nav_now * _fx_now:,.0f}")
     with mk3: kpi_card("Ganancia total", f"{_cur}${_ms['gain'] * _fx_now:+,.0f}",
                        "incluye ventas y dividendos",
-                       accent="#30d158" if _ms["gain"] >= 0 else "#ff453a")
+                       accent="#3fbf8f" if _ms["gain"] >= 0 else "#e2674a")
     with mk4: kpi_card("Dividendos cobrados", f"{_cur}${_ms['dividends'] * _fx_now:,.2f}",
                        "regístralos como Dividendo")
     with mk5:
         _x = _ms["xirr"]
         kpi_card("XIRR (anual)", f"{_x:+.1%}" if _x is not None else "—",
                  "ponderado por dinero · USD",
-                 accent=("#30d158" if (_x or 0) >= 0 else "#ff453a") if _x is not None else "")
+                 accent=("#3fbf8f" if (_x or 0) >= 0 else "#e2674a") if _x is not None else "")
     st.caption("**TWR** (abajo) mide la habilidad de inversión sin importar cuándo aportaste. "
                "**XIRR** mide el rendimiento real de TU dinero: pesa más los periodos en que "
                "tenías más capital invertido.")
@@ -7690,13 +7686,13 @@ def tab_performance() -> None:
         port_ann    = port_metrics.get("Retorno Anualizado", 0)
         ann_label   = "Retorno Anual*" if ann_est_port else "Retorno Anual"
         with k_cols[0]:
-            color = "#30d158" if port_period >= 0 else "#ff453a"
+            color = "#3fbf8f" if port_period >= 0 else "#e2674a"
             kpi_card("Retorno Período", f"{port_period:.1%}", accent=color)
         with k_cols[1]:
-            color = "#30d158" if port_metrics.get("Sharpe Ratio", 0) > 0 else "#ff453a"
+            color = "#3fbf8f" if port_metrics.get("Sharpe Ratio", 0) > 0 else "#e2674a"
             kpi_card("Sharpe", f"{port_metrics.get('Sharpe Ratio', 0):.2f}", accent=color)
         with k_cols[2]:
-            color = "#ff453a" if port_metrics.get("Max Drawdown", 0) < 0 else "#30d158"
+            color = "#e2674a" if port_metrics.get("Max Drawdown", 0) < 0 else "#3fbf8f"
             kpi_card("Max DD", f"{port_metrics.get('Max Drawdown', 0):.1%}", accent=color)
         if ann_est_port:
             st.caption(f"\\* Retorno anualizado proyectado: **{port_ann:.1%}** "
@@ -7711,13 +7707,13 @@ def tab_performance() -> None:
         bench_ann    = bench_metrics.get("Retorno Anualizado", 0)
         bench_est    = bench_metrics.get("Retorno Anual Est", False)
         with k_cols2[0]:
-            color = "#30d158" if bench_period >= 0 else "#ff453a"
+            color = "#3fbf8f" if bench_period >= 0 else "#e2674a"
             kpi_card("Retorno Período", f"{bench_period:.1%}", accent=color)
         with k_cols2[1]:
-            color = "#30d158" if bench_metrics.get("Sharpe Ratio", 0) > 0 else "#ff453a"
+            color = "#3fbf8f" if bench_metrics.get("Sharpe Ratio", 0) > 0 else "#e2674a"
             kpi_card("Sharpe", f"{bench_metrics.get('Sharpe Ratio', 0):.2f}", accent=color)
         with k_cols2[2]:
-            color = "#ff453a" if bench_metrics.get("Max Drawdown", 0) < 0 else "#30d158"
+            color = "#e2674a" if bench_metrics.get("Max Drawdown", 0) < 0 else "#3fbf8f"
             kpi_card("Max DD", f"{bench_metrics.get('Max Drawdown', 0):.1%}", accent=color)
         st.caption(f"Retorno anualizado: **{bench_ann:.1%}**")
 
@@ -7735,17 +7731,17 @@ def tab_performance() -> None:
         with r1: kpi_card("Beta", _fmt(_beta, ".2f"),
                           "más volátil que el índice" if _beta > 1.05 else
                           "menos volátil que el índice" if _beta < 0.95 else "similar al índice",
-                          accent="#bf5af2")
+                          accent="#b59cf0")
         with r2: kpi_card("Alfa anual", _fmt(_alpha, "+.1%"), "por encima de lo que explica su beta",
-                          accent="#30d158" if _alpha >= 0 else "#ff453a")
+                          accent="#3fbf8f" if _alpha >= 0 else "#e2674a")
         with r3: kpi_card("Correlación", _fmt(rel["Correlación"], ".2f"),
                           f"R² {_fmt(rel['R²'], '.0%')} del movimiento")
         with r4: kpi_card("Tracking error", _fmt(rel["Tracking error"], ".1%"),
                           f"Info ratio {_fmt(rel['Information ratio'], '.2f')}")
         with r5: kpi_card("Captura alcista", _fmt(_cu, ".0%"), "de las subidas del índice",
-                          accent="#30d158" if not np.isnan(_cu) and _cu >= 1 else "")
+                          accent="#3fbf8f" if not np.isnan(_cu) and _cu >= 1 else "")
         with r6: kpi_card("Captura bajista", _fmt(_cd, ".0%"), "de las caídas del índice",
-                          accent="#30d158" if not np.isnan(_cd) and _cd < 1 else "#ff453a")
+                          accent="#3fbf8f" if not np.isnan(_cd) and _cd < 1 else "#e2674a")
         st.caption(
             f"**Beta {_fmt(_beta, '.2f')}:** si {bench} se mueve 1%, tu portafolio se ha movido en "
             f"promedio {_fmt(_beta, '.2f')}%. **Alfa:** rendimiento extra que no viene de simplemente "
@@ -7757,27 +7753,27 @@ def tab_performance() -> None:
     _pr_bench = _period_returns(bench_norm) if not bench_norm.empty else {}
     if _pr_port:
         section("RENDIMIENTO POR PERIODO")
-        _th = ("padding:8px 14px;font-size:0.62rem;letter-spacing:.8px;color:#636366;"
+        _th = ("padding:8px 14px;font-size:0.62rem;letter-spacing:.8px;color:#6b6861;"
                "text-transform:uppercase;font-weight:700;text-align:right;")
         _rows_pr = ""
         for _name, _pv in _pr_port.items():
             _bv = _pr_bench.get(_name)
             _df = _pv - _bv if _bv is not None else None
-            _c  = lambda v: "#30d158" if v >= 0 else "#ff453a"
+            _c  = lambda v: "#3fbf8f" if v >= 0 else "#e2674a"
             _rows_pr += (
-                f"<tr style='border-bottom:1px solid rgba(255,255,255,0.05);'>"
-                f"<td style='padding:8px 14px;color:#d1d1d6;'>{_name}</td>"
+                f"<tr style='border-bottom:1px solid rgba(236,232,223,0.05);'>"
+                f"<td style='padding:8px 14px;color:#d6d2c8;'>{_name}</td>"
                 f"<td style='padding:8px 14px;text-align:right;font-weight:700;color:{_c(_pv)};'>{_pv:+.1%}</td>"
                 + (f"<td style='padding:8px 14px;text-align:right;color:{_c(_bv)};'>{_bv:+.1%}</td>"
                    f"<td style='padding:8px 14px;text-align:right;font-weight:700;color:{_c(_df)};'>"
                    f"{_df * 100:+.1f} pts</td>" if _bv is not None else
-                   "<td style='padding:8px 14px;text-align:right;color:#636366;'>—</td>"
-                   "<td style='padding:8px 14px;text-align:right;color:#636366;'>—</td>")
+                   "<td style='padding:8px 14px;text-align:right;color:#6b6861;'>—</td>"
+                   "<td style='padding:8px 14px;text-align:right;color:#6b6861;'>—</td>")
                 + "</tr>")
         st.markdown(
-            "<div style='overflow-x:auto;border:1px solid rgba(255,255,255,0.08);border-radius:14px;'>"
-            "<table style='width:100%;border-collapse:collapse;font-family:DM Mono,monospace;"
-            "font-size:0.82rem;'><thead><tr style='background:rgba(255,255,255,0.03);'>"
+            "<div style='overflow-x:auto;border:1px solid rgba(236,232,223,0.08);border-radius:10px;'>"
+            "<table style='width:100%;border-collapse:collapse;font-family:IBM Plex Mono,monospace;"
+            "font-size:0.82rem;'><thead><tr style='background:rgba(236,232,223,0.03);'>"
             f"<th style='{_th}text-align:left;'>Periodo</th><th style='{_th}'>Tu portafolio</th>"
             f"<th style='{_th}'>{bench}</th><th style='{_th}'>Diferencia</th></tr></thead>"
             f"<tbody>{_rows_pr}</tbody></table></div>",
@@ -7799,14 +7795,14 @@ def tab_performance() -> None:
     fig_perf.add_trace(go.Scatter(
         x=twr_aligned.index, y=twr_aligned.values,
         name="Tu Portafolio (TWR)",
-        line=dict(color="#0a84ff", width=2.5),
+        line=dict(color="#6f9bd8", width=2.5),
         hovertemplate="%{y:.1f}<extra>Portafolio TWR</extra>",
     ))
     # Curva secundaria: NAV real (visible solo si el usuario la activa)
     fig_perf.add_trace(go.Scatter(
         x=eq_norm.index, y=eq_norm.values,
         name="NAV Real (con aportaciones)",
-        line=dict(color="#0a84ff", width=1.2, dash="dot"),
+        line=dict(color="#6f9bd8", width=1.2, dash="dot"),
         opacity=0.45,
         visible="legendonly",   # oculta por defecto, activar desde la leyenda
         hovertemplate="%{y:.1f}<extra>NAV Real</extra>",
@@ -7815,11 +7811,11 @@ def tab_performance() -> None:
         fig_perf.add_trace(go.Scatter(
             x=bench_norm.index, y=bench_norm.values,
             name=bench,
-            line=dict(color="#8e8e93", width=1.5, dash="dash"),
+            line=dict(color="#8f8b82", width=1.5, dash="dash"),
             hovertemplate="%{y:.1f}<extra>" + bench + "</extra>",
         ))
     # Extra benchmarks
-    _extra_colors = ["#ffd60a","#a78bfa","#fb923c","#38bdf8","#f472b6"]
+    _extra_colors = ["#e3b23c","#b59cf0","#e8964a","#7cc4d8","#e08fb5"]
     for _ei, _eb in enumerate(extra_benches):
         if _eb in prices_df.columns:
             _eb_s = prices_df[_eb].dropna()
@@ -7838,8 +7834,8 @@ def tab_performance() -> None:
     perf_layout["xaxis"] = {
         **PLOTLY_LAYOUT["xaxis"],
         "rangeselector": dict(
-            bgcolor="#16161f",
-            font_color="#aeaeb2",
+            bgcolor="#141716",
+            font_color="#b4b0a6",
             buttons=[
                 dict(count=1, label="1M", step="month", stepmode="backward"),
                 dict(count=6, label="6M", step="month", stepmode="backward"),
@@ -7870,28 +7866,28 @@ def tab_performance() -> None:
 
     fig_dd = go.Figure()
     # Severity zones
-    fig_dd.add_hrect(y0=-10, y1=0,   fillcolor="rgba(255,69,58,0.04)", line_width=0)
-    fig_dd.add_hrect(y0=-20, y1=-10, fillcolor="rgba(255,69,58,0.08)", line_width=0)
-    fig_dd.add_hrect(y0=-100,y1=-20, fillcolor="rgba(255,69,58,0.13)", line_width=0)
+    fig_dd.add_hrect(y0=-10, y1=0,   fillcolor="rgba(226,103,74,0.04)", line_width=0)
+    fig_dd.add_hrect(y0=-20, y1=-10, fillcolor="rgba(226,103,74,0.08)", line_width=0)
+    fig_dd.add_hrect(y0=-100,y1=-20, fillcolor="rgba(226,103,74,0.13)", line_width=0)
     # Severity labels
     for lvl, lbl in [(-5,"Leve"),(-15,"Moderado"),(-30,"Severo")]:
         fig_dd.add_annotation(x=dd.index[min(5,len(dd)-1)], y=lvl,
             text=lbl, showarrow=False,
-            font=dict(size=9, color="rgba(255,69,58,0.4)", family="DM Mono"),
+            font=dict(size=9, color="rgba(226,103,74,0.4)", family="IBM Plex Mono"),
             xanchor="left")
     # Benchmark line
     if not bench_dd_series.empty:
         fig_dd.add_trace(go.Scatter(
             x=bench_dd_series.index, y=bench_dd_series.values,
-            name=bench, line=dict(color="#8e8e93", width=1.2, dash="dot"),
+            name=bench, line=dict(color="#8f8b82", width=1.2, dash="dot"),
             hovertemplate="%{y:.1f}%<extra>" + bench + "</extra>",
         ))
     # Portfolio fill
     fig_dd.add_trace(go.Scatter(
         x=dd.index, y=dd.values,
         fill="tozeroy", name="Portafolio",
-        line=dict(color="#ff453a", width=2),
-        fillcolor="rgba(255,69,58,0.18)",
+        line=dict(color="#e2674a", width=2),
+        fillcolor="rgba(226,103,74,0.18)",
         hovertemplate="%{y:.2f}%<extra>Drawdown</extra>",
     ))
     # Max DD marker
@@ -7899,9 +7895,9 @@ def tab_performance() -> None:
         fig_dd.add_annotation(
             x=max_dd_date, y=max_dd_val,
             text=f"Máx DD<br>{max_dd_val:.1f}%",
-            showarrow=True, arrowhead=2, arrowcolor="#ff453a", arrowsize=0.8,
-            font=dict(size=10, color="#ff453a", family="DM Mono"),
-            bgcolor="rgba(10,10,15,0.85)", bordercolor="#ff453a",
+            showarrow=True, arrowhead=2, arrowcolor="#e2674a", arrowsize=0.8,
+            font=dict(size=10, color="#e2674a", family="IBM Plex Mono"),
+            bgcolor="rgba(12,14,13,0.85)", bordercolor="#e2674a",
             borderwidth=1, borderpad=4, ax=30, ay=-30,
         )
     # Rango del eje Y: 50% de margen bajo el max DD real (mínimo -15% para que no se vea flat)
@@ -7915,17 +7911,17 @@ def tab_performance() -> None:
     fig_dd.update_yaxes(title_text="Caída desde máximo (%)",
                         range=[_dd_floor, 0.5],
                         ticksuffix="%",
-                        showgrid=True, gridcolor="rgba(255,255,255,0.05)")
+                        showgrid=True, gridcolor="rgba(236,232,223,0.05)")
     fig_dd.update_xaxes(showgrid=False)
     st.plotly_chart(fig_dd, width="stretch", config=PLOTLY_CONFIG)
 
     # Stats row
     _in_dd = curr_dd_val < -0.5
-    _dd_clr = "#ff453a" if _in_dd else "#30d158"
+    _dd_clr = "#e2674a" if _in_dd else "#3fbf8f"
     st.markdown(
-        f"<div style='display:flex;gap:32px;font-family:DM Mono,monospace;"
-        f"font-size:0.82rem;color:#8e8e93;margin-top:-8px;margin-bottom:16px;'>"
-        f"<span>Máx Drawdown: <b style='color:#ff453a;'>{max_dd_val:.2f}%</b></span>"
+        f"<div style='display:flex;gap:32px;font-family:IBM Plex Mono,monospace;"
+        f"font-size:0.82rem;color:#8f8b82;margin-top:-8px;margin-bottom:16px;'>"
+        f"<span>Máx Drawdown: <b style='color:#e2674a;'>{max_dd_val:.2f}%</b></span>"
         f"<span>DD actual: <b style='color:{_dd_clr};'>{curr_dd_val:.2f}%</b></span>"
         f"<span>{'⚠️ En drawdown' if _in_dd else '✓ En máximos'}</span>"
         f"</div>", unsafe_allow_html=True)
@@ -7940,12 +7936,12 @@ def tab_performance() -> None:
         _roll_corr = _both["p"].rolling(_win).corr(_both["b"]).dropna()
         fig_rb = go.Figure()
         fig_rb.add_trace(go.Scatter(x=_roll_beta.index, y=_roll_beta.values, name="Beta",
-                                    line=dict(color="#bf5af2", width=2),
+                                    line=dict(color="#b59cf0", width=2),
                                     hovertemplate="Beta %{y:.2f}<extra></extra>"))
         fig_rb.add_trace(go.Scatter(x=_roll_corr.index, y=_roll_corr.values, name="Correlación",
-                                    line=dict(color="#64d2ff", width=1.5, dash="dot"),
+                                    line=dict(color="#7cc4d8", width=1.5, dash="dot"),
                                     hovertemplate="Correlación %{y:.2f}<extra></extra>"))
-        fig_rb.add_hline(y=1, line_width=1, line_dash="dot", line_color="rgba(255,255,255,0.25)")
+        fig_rb.add_hline(y=1, line_width=1, line_dash="dot", line_color="rgba(236,232,223,0.25)")
         fig_rb.update_layout(**PLOTLY_LAYOUT, height=300)
         fig_rb.update_layout(legend=dict(orientation="h", y=1.0, yanchor="bottom", x=0,
                                          bgcolor="rgba(0,0,0,0)"))
@@ -8198,7 +8194,7 @@ def tab_analytics() -> None:
         }
         _port_r = sum(returns_df[t].fillna(0) * w for t, w in _w_an.items())
         _sharpe_fig = go.Figure()
-        _sharpe_colors  = {"30D": "#0a84ff", "60D": "#30d158", "90D": "#ffd60a"}
+        _sharpe_colors  = {"30D": "#6f9bd8", "60D": "#3fbf8f", "90D": "#e3b23c"}
         _sharpe_windows = {"30D": 30, "60D": 60, "90D": 90}
         _all_sharpe_vals = []
         for _lbl, _win in _sharpe_windows.items():
@@ -8231,24 +8227,24 @@ def tab_analytics() -> None:
         # Zonas con add_shape (respeta el rango del eje, no lo fuerza)
         _sharpe_fig.add_shape(type="rect", x0=0, x1=1, y0=0, y1=_sh_hi,
             xref="paper", yref="y",
-            fillcolor="rgba(48,209,88,0.04)", line_width=0)
+            fillcolor="rgba(63,191,143,0.04)", line_width=0)
         _sharpe_fig.add_shape(type="rect", x0=0, x1=1, y0=_sh_lo, y1=0,
             xref="paper", yref="y",
-            fillcolor="rgba(255,69,58,0.04)", line_width=0)
+            fillcolor="rgba(226,103,74,0.04)", line_width=0)
 
-        _sharpe_fig.add_hline(y=0, line_color="rgba(255,255,255,0.15)", line_dash="dash")
-        _sharpe_fig.add_hline(y=1, line_color="rgba(48,209,88,0.35)", line_dash="dot",
+        _sharpe_fig.add_hline(y=0, line_color="rgba(236,232,223,0.15)", line_dash="dash")
+        _sharpe_fig.add_hline(y=1, line_color="rgba(63,191,143,0.35)", line_dash="dot",
                               annotation_text="Sharpe = 1",
-                              annotation_font=dict(size=9, color="#30d158", family="DM Mono"),
+                              annotation_font=dict(size=9, color="#3fbf8f", family="IBM Plex Mono"),
                               annotation_position="bottom right")
 
         _sharpe_fig.update_layout(**_pl(), height=300,
-                                  paper_bgcolor="#000000", plot_bgcolor="#000000")
+                                  paper_bgcolor="#0c0e0d", plot_bgcolor="#0c0e0d")
         _sharpe_fig.update_yaxes(title_text="Sharpe (rolling)", range=[_sh_lo, _sh_hi],
-                                 showgrid=True, gridcolor="rgba(255,255,255,0.05)",
-                                 tickfont=dict(size=9, color="#636366", family="DM Mono"))
+                                 showgrid=True, gridcolor="rgba(236,232,223,0.05)",
+                                 tickfont=dict(size=9, color="#6b6861", family="IBM Plex Mono"))
         _sharpe_fig.update_xaxes(showgrid=False,
-                                 tickfont=dict(size=9, color="#636366", family="DM Mono"))
+                                 tickfont=dict(size=9, color="#6b6861", family="IBM Plex Mono"))
         st.plotly_chart(_sharpe_fig, width="stretch", config=PLOTLY_CONFIG)
     else:
         st.info("Sin precios live para calcular rolling Sharpe.")
@@ -8279,26 +8275,26 @@ def tab_analytics() -> None:
             # Bollinger fill
             _fig_bb.add_trace(go.Scatter(
                 x=_bb_up.index, y=_bb_up.values, name="Banda Sup.",
-                line=dict(color="rgba(10,132,255,0.35)", width=1, dash="dot"),
+                line=dict(color="rgba(111,155,216,0.35)", width=1, dash="dot"),
                 showlegend=False), row=1, col=1)
             _fig_bb.add_trace(go.Scatter(
                 x=_bb_lo.index, y=_bb_lo.values, name="Banda Inf.",
-                fill="tonexty", fillcolor="rgba(10,132,255,0.07)",
-                line=dict(color="rgba(10,132,255,0.35)", width=1, dash="dot"),
+                fill="tonexty", fillcolor="rgba(111,155,216,0.07)",
+                line=dict(color="rgba(111,155,216,0.35)", width=1, dash="dot"),
                 showlegend=False), row=1, col=1)
             _fig_bb.add_trace(go.Scatter(
                 x=_sma20.index, y=_sma20.values, name="SMA 20",
-                line=dict(color="rgba(255,214,10,0.7)", width=1.5, dash="dash")),
+                line=dict(color="rgba(227,178,60,0.7)", width=1.5, dash="dash")),
                 row=1, col=1)
             _fig_bb.add_trace(go.Scatter(
                 x=_ps.index, y=_ps.values, name=_sel,
-                line=dict(color="#0a84ff", width=2),
+                line=dict(color="#6f9bd8", width=2),
                 hovertemplate=f"<b>{_sel}</b> $%{{y:,.2f}}<extra></extra>"),
                 row=1, col=1)
             # RSI — usar add_shape con yref="y2" (más fiable en subplots que add_hline)
             for _rlvl, _rclr, _rtxt, _ranch in [
-                (70, "#ff453a", "Sobrecompra", "bottom"),
-                (30, "#30d158", "Sobreventa",  "top"),
+                (70, "#e2674a", "Sobrecompra", "bottom"),
+                (30, "#3fbf8f", "Sobreventa",  "top"),
             ]:
                 _fig_bb.add_shape(
                     type="line", x0=0, x1=1, y0=_rlvl, y1=_rlvl,
@@ -8308,27 +8304,27 @@ def tab_analytics() -> None:
                 _fig_bb.add_annotation(
                     x=0.01, y=_rlvl, xref="paper", yref="y2",
                     text=_rtxt, showarrow=False,
-                    font=dict(size=9, color=_rclr, family="DM Mono"),
+                    font=dict(size=9, color=_rclr, family="IBM Plex Mono"),
                     xanchor="left", yanchor=_ranch,
                 )
             # Zonas de fondo para RSI
             _fig_bb.add_shape(type="rect", x0=0, x1=1, y0=70, y1=100,
                 xref="paper", yref="y2",
-                fillcolor="rgba(255,69,58,0.07)", line_width=0)
+                fillcolor="rgba(226,103,74,0.07)", line_width=0)
             _fig_bb.add_shape(type="rect", x0=0, x1=1, y0=0, y1=30,
                 xref="paper", yref="y2",
-                fillcolor="rgba(48,209,88,0.07)", line_width=0)
+                fillcolor="rgba(63,191,143,0.07)", line_width=0)
             _fig_bb.add_trace(go.Scatter(
                 x=_rsi14.index, y=_rsi14.values, name="RSI 14",
-                line=dict(color="#a78bfa", width=1.8),
+                line=dict(color="#b59cf0", width=1.8),
                 hovertemplate="RSI: %{y:.1f}<extra></extra>"),
                 row=2, col=1)
             _fig_bb.update_layout(**PLOTLY_LAYOUT, height=520)
             _fig_bb.update_layout(legend=dict(orientation="h", y=1.04, x=0,
-                                              font=dict(size=10, color="#8e8e93"),
+                                              font=dict(size=10, color="#8f8b82"),
                                               bgcolor="rgba(0,0,0,0)"))
             _fig_bb.update_yaxes(title_text=f"Precio {_sel}", row=1, col=1,
-                                  showgrid=True, gridcolor="rgba(255,255,255,0.04)")
+                                  showgrid=True, gridcolor="rgba(236,232,223,0.04)")
             _fig_bb.update_yaxes(title_text="RSI", row=2, col=1,
                                   range=[0,100], showgrid=False)
             _fig_bb.update_xaxes(showgrid=False)
@@ -8337,11 +8333,11 @@ def tab_analytics() -> None:
             # RSI actual
             _rsi_now = float(_rsi14.dropna().iloc[-1]) if not _rsi14.dropna().empty else None
             if _rsi_now is not None:
-                _rc = "#ff453a" if _rsi_now>70 else ("#30d158" if _rsi_now<30 else "#aeaeb2")
+                _rc = "#e2674a" if _rsi_now>70 else ("#3fbf8f" if _rsi_now<30 else "#b4b0a6")
                 _rl = "Sobrecompra ↑" if _rsi_now>70 else ("Sobreventa ↓" if _rsi_now<30 else "Neutral")
                 st.markdown(
-                    f"<div style='font-family:DM Mono,monospace;font-size:0.82rem;"
-                    f"color:#8e8e93;margin-top:-8px;margin-bottom:12px;'>"
+                    f"<div style='font-family:IBM Plex Mono,monospace;font-size:0.82rem;"
+                    f"color:#8f8b82;margin-top:-8px;margin-bottom:12px;'>"
                     f"RSI actual <b style='color:{_rc};'>{_rsi_now:.1f}</b>"
                     f" — <span style='color:{_rc};'>{_rl}</span></div>",
                     unsafe_allow_html=True)
@@ -8354,7 +8350,7 @@ def tab_analytics() -> None:
         _n = len(corr_cols)
         _z = corr.values.tolist()
         _txt = [[f"{corr.iloc[i,j]:.2f}" for j in range(_n)] for i in range(_n)]
-        _tclr = [["#ffffff" if abs(corr.iloc[i,j]) > 0.3 else "#aeaeb2"
+        _tclr = [["#f2efe8" if abs(corr.iloc[i,j]) > 0.3 else "#b4b0a6"
                   for j in range(_n)] for i in range(_n)]
         fig_corr = go.Figure(go.Heatmap(
             z=_z,
@@ -8362,25 +8358,25 @@ def tab_analytics() -> None:
             y=corr_cols,
             text=_txt,
             texttemplate="%{text}",
-            textfont=dict(size=11, family="DM Mono"),
+            textfont=dict(size=11, family="IBM Plex Mono"),
             colorscale=[
                 [0.00, "#dc2626"],
                 [0.20, "#b91c1c"],
                 [0.40, "#7f1d1d"],
-                [0.50, "#27272a"],
+                [0.50, "#1c201e"],
                 [0.60, "#14532d"],
                 [0.80, "#15803d"],
-                [1.00, "#4ade80"],
+                [1.00, "#6fd0a8"],
             ],
             zmin=-1, zmax=1,
             hovertemplate="<b>%{x} — %{y}</b><br>Correlación: %{z:.3f}<extra></extra>",
             showscale=True,
             colorbar=dict(
-                title=dict(text="Correlación", font=dict(size=10, color="#8e8e93"),
+                title=dict(text="Correlación", font=dict(size=10, color="#8f8b82"),
                            side="right"),
                 tickvals=[-1, -0.5, 0, 0.5, 1],
                 ticktext=["-1.0", "-0.5", "0", "+0.5", "+1.0"],
-                tickfont=dict(size=9, color="#8e8e93", family="DM Mono"),
+                tickfont=dict(size=9, color="#8f8b82", family="IBM Plex Mono"),
                 thickness=12,
                 len=0.9,
                 bgcolor="rgba(0,0,0,0)",
@@ -8388,9 +8384,9 @@ def tab_analytics() -> None:
             ),
         ))
         fig_corr.update_layout(**PLOTLY_LAYOUT, height=max(340, _n * 56 + 100))
-        fig_corr.update_xaxes(tickfont=dict(size=11, color="#aeaeb2", family="DM Mono"),
+        fig_corr.update_xaxes(tickfont=dict(size=11, color="#b4b0a6", family="IBM Plex Mono"),
                               side="bottom", showgrid=False)
-        fig_corr.update_yaxes(tickfont=dict(size=11, color="#aeaeb2", family="DM Mono"),
+        fig_corr.update_yaxes(tickfont=dict(size=11, color="#b4b0a6", family="IBM Plex Mono"),
                               showgrid=False, autorange="reversed")
         st.plotly_chart(fig_corr, width="stretch", config=PLOTLY_CONFIG)
 
@@ -8401,13 +8397,13 @@ def tab_analytics() -> None:
             _top  = max(_pairs, key=lambda x: abs(x[2]))
             _div  = min(_pairs, key=lambda x: x[2])
             st.markdown(
-                f"<div style='font-size:0.76rem;color:#8e8e93;font-family:DM Mono,"
+                f"<div style='font-size:0.76rem;color:#8f8b82;font-family:IBM Plex Mono,"
                 f"monospace;margin-top:-10px;margin-bottom:16px;line-height:1.7;'>"
                 f"Par más correlacionado: "
-                f"<span style='color:#0a84ff;font-weight:700;'>{_top[0]} / {_top[1]}</span>"
+                f"<span style='color:#6f9bd8;font-weight:700;'>{_top[0]} / {_top[1]}</span>"
                 f" ({_top[2]:+.2f})&nbsp;&nbsp;·&nbsp;&nbsp;"
                 f"Mayor diversificador: "
-                f"<span style='color:#30d158;font-weight:700;'>{_div[0]} / {_div[1]}</span>"
+                f"<span style='color:#3fbf8f;font-weight:700;'>{_div[0]} / {_div[1]}</span>"
                 f" ({_div[2]:+.2f})"
                 f"</div>",
                 unsafe_allow_html=True
@@ -8468,11 +8464,11 @@ def tab_analytics() -> None:
             fig_rc = go.Figure()
             fig_rc.add_trace(go.Bar(
                 x=df_rc["Ticker"], y=df_rc["Peso"],
-                name="Peso Actual", marker_color="#0a84ff",
+                name="Peso Actual", marker_color="#6f9bd8",
             ))
             fig_rc.add_trace(go.Bar(
                 x=df_rc["Ticker"], y=df_rc["Contribución %"],
-                name="Aporte al Riesgo", marker_color="#ff453a",
+                name="Aporte al Riesgo", marker_color="#e2674a",
             ))
             fig_rc.update_layout(
                 **PLOTLY_LAYOUT,
@@ -8535,19 +8531,19 @@ def tab_analytics() -> None:
         _fig_dca = go.Figure()
         _fig_dca.add_trace(go.Scatter(
             x=_t_ax, y=_p90, name="Optimista (P90)",
-            line=dict(color="rgba(48,209,88,0.4)", width=1, dash="dot"),
+            line=dict(color="rgba(63,191,143,0.4)", width=1, dash="dot"),
             showlegend=True))
         _fig_dca.add_trace(go.Scatter(
             x=_t_ax, y=_p10, name="Pesimista (P10)",
-            fill="tonexty", fillcolor="rgba(10,132,255,0.07)",
-            line=dict(color="rgba(255,69,58,0.4)", width=1, dash="dot"),
+            fill="tonexty", fillcolor="rgba(111,155,216,0.07)",
+            line=dict(color="rgba(226,103,74,0.4)", width=1, dash="dot"),
             showlegend=True))
         _fig_dca.add_trace(go.Scatter(
             x=_t_ax, y=_p50, name="Mediana (P50)",
-            line=dict(color="#0a84ff", width=2.5)))
+            line=dict(color="#6f9bd8", width=2.5)))
         _fig_dca.add_trace(go.Scatter(
             x=_t_ax, y=_invested, name="Capital aportado",
-            line=dict(color="#8e8e93", width=1.5, dash="dash")))
+            line=dict(color="#8f8b82", width=1.5, dash="dash")))
         _fig_dca.update_layout(
             **PLOTLY_LAYOUT, height=360,
             xaxis_title="Años", yaxis_title="Valor portafolio ($)",
@@ -8560,11 +8556,11 @@ def tab_analytics() -> None:
         _v90_f = _p90[-1]
         _tot_in = _nav_now + _dca_amt * _total_periods
         st.markdown(
-            f"<div style='display:flex;gap:28px;font-family:DM Mono,monospace;"
-            f"font-size:0.82rem;color:#8e8e93;margin-top:-8px;'>"
-            f"<span>Capital total aportado: <b style='color:#ffffff;'>${_tot_in:,.0f}</b></span>"
-            f"<span>Mediana a {_dca_years}A: <b style='color:#0a84ff;'>${_v50_f:,.0f}</b></span>"
-            f"<span>Rango P10–P90: <b style='color:#30d158;'>${_v10_f:,.0f} – ${_v90_f:,.0f}</b></span>"
+            f"<div style='display:flex;gap:28px;font-family:IBM Plex Mono,monospace;"
+            f"font-size:0.82rem;color:#8f8b82;margin-top:-8px;'>"
+            f"<span>Capital total aportado: <b style='color:#f2efe8;'>${_tot_in:,.0f}</b></span>"
+            f"<span>Mediana a {_dca_years}A: <b style='color:#6f9bd8;'>${_v50_f:,.0f}</b></span>"
+            f"<span>Rango P10–P90: <b style='color:#3fbf8f;'>${_v10_f:,.0f} – ${_v90_f:,.0f}</b></span>"
             f"</div>", unsafe_allow_html=True)
 
     # ── Noticias por ticker ───────────────────────────────────
@@ -8588,9 +8584,9 @@ def tab_analytics() -> None:
     for _ni, _nt in enumerate(tickers):
         with _news_cols[_ni % len(_news_cols)]:
             st.markdown(
-                f"<div style='font-family:DM Mono,monospace;font-weight:800;"
-                f"font-size:0.82rem;color:#0a84ff;margin-bottom:8px;"
-                f"padding:4px 10px;background:rgba(10,132,255,.08);"
+                f"<div style='font-family:IBM Plex Mono,monospace;font-weight:800;"
+                f"font-size:0.82rem;color:#6f9bd8;margin-bottom:8px;"
+                f"padding:4px 10px;background:rgba(111,155,216,.08);"
                 f"border-radius:6px;display:inline-block;'>{_nt}</div>",
                 unsafe_allow_html=True)
             _arts = _news_data.get(_nt, [])
@@ -8616,13 +8612,13 @@ def tab_analytics() -> None:
                         _fecha = ""
                     st.markdown(
                         f"<div style='margin-bottom:10px;padding:8px 10px;"
-                        f"background:rgba(255,255,255,0.025);border-radius:8px;"
-                        f"border:1px solid rgba(255,255,255,0.05);'>"
-                        f"<a href='{_link}' target='_blank' style='color:#ffffff;"
+                        f"background:rgba(236,232,223,0.025);border-radius:8px;"
+                        f"border:1px solid rgba(236,232,223,0.05);'>"
+                        f"<a href='{_link}' target='_blank' style='color:#f2efe8;"
                         f"font-size:0.78rem;text-decoration:none;line-height:1.4;"
                         f"display:block;'>{_title}</a>"
-                        f"<div style='font-size:0.65rem;color:#636366;"
-                        f"font-family:DM Mono,monospace;margin-top:4px;'>"
+                        f"<div style='font-size:0.65rem;color:#6b6861;"
+                        f"font-family:IBM Plex Mono,monospace;margin-top:4px;'>"
                         f"{_pub} · {_fecha}</div>"
                         f"</div>",
                         unsafe_allow_html=True)
@@ -8703,43 +8699,43 @@ def tab_analytics() -> None:
         with _sk1:
             kpi_card("Valor actual", f"${_st_curr_total:,.2f}")
         with _sk2:
-            kpi_card("Valor estresado", f"${_st_stress_total:,.2f}", accent="#ff453a")
+            kpi_card("Valor estresado", f"${_st_stress_total:,.2f}", accent="#e2674a")
         with _sk3:
             kpi_card("Pérdida estimada", f"${_st_total_loss:,.2f}",
-                     f"{_st_pct_loss:.1%}", accent="#ff453a")
+                     f"{_st_pct_loss:.1%}", accent="#e2674a")
 
         # Tabla por posición
         _st_df = pd.DataFrame(_st_rows).sort_values("Impacto ($)")
         _st_html_rows = ""
         for _, _r in _st_df.iterrows():
-            _imp_clr = "#ff453a" if _r["Impacto ($)"] < 0 else "#30d158"
+            _imp_clr = "#e2674a" if _r["Impacto ($)"] < 0 else "#3fbf8f"
             _st_html_rows += (
-                f"<tr style='border-bottom:1px solid rgba(255,255,255,0.04);'>"
-                f"<td style='padding:7px 10px;font-family:DM Mono,monospace;font-size:0.8rem;"
-                f"color:#fff;font-weight:600;'>{_r['Ticker']}</td>"
-                f"<td style='padding:7px 10px;text-align:right;font-family:DM Mono,monospace;"
-                f"font-size:0.78rem;color:#aeaeb2;'>${_r['Valor actual']:,.2f}</td>"
-                f"<td style='padding:7px 10px;text-align:center;font-family:DM Mono,monospace;"
-                f"font-size:0.78rem;color:#8e8e93;'>{_r['Beta']}</td>"
-                f"<td style='padding:7px 10px;text-align:right;font-family:DM Mono,monospace;"
+                f"<tr style='border-bottom:1px solid rgba(236,232,223,0.04);'>"
+                f"<td style='padding:7px 10px;font-family:IBM Plex Mono,monospace;font-size:0.8rem;"
+                f"color:#f2efe8;font-weight:600;'>{_r['Ticker']}</td>"
+                f"<td style='padding:7px 10px;text-align:right;font-family:IBM Plex Mono,monospace;"
+                f"font-size:0.78rem;color:#b4b0a6;'>${_r['Valor actual']:,.2f}</td>"
+                f"<td style='padding:7px 10px;text-align:center;font-family:IBM Plex Mono,monospace;"
+                f"font-size:0.78rem;color:#8f8b82;'>{_r['Beta']}</td>"
+                f"<td style='padding:7px 10px;text-align:right;font-family:IBM Plex Mono,monospace;"
                 f"font-size:0.78rem;color:{_imp_clr};font-weight:600;'>{_r['Impacto ($)']:+,.2f}</td>"
-                f"<td style='padding:7px 10px;text-align:right;font-family:DM Mono,monospace;"
+                f"<td style='padding:7px 10px;text-align:right;font-family:IBM Plex Mono,monospace;"
                 f"font-size:0.78rem;color:{_imp_clr};'>{_r['Impacto (%)']:.1%}</td>"
                 f"</tr>"
             )
         st.markdown(
             f"<table style='width:100%;border-collapse:collapse;'>"
-            f"<thead><tr style='border-bottom:1px solid rgba(255,255,255,0.1);'>"
-            f"<th style='padding:6px 10px;text-align:left;font-size:0.65rem;color:#636366;"
-            f"text-transform:uppercase;font-family:DM Mono,monospace;'>Ticker</th>"
-            f"<th style='padding:6px 10px;text-align:right;font-size:0.65rem;color:#636366;"
-            f"text-transform:uppercase;font-family:DM Mono,monospace;'>Valor</th>"
-            f"<th style='padding:6px 10px;text-align:center;font-size:0.65rem;color:#636366;"
-            f"text-transform:uppercase;font-family:DM Mono,monospace;'>Beta</th>"
-            f"<th style='padding:6px 10px;text-align:right;font-size:0.65rem;color:#636366;"
-            f"text-transform:uppercase;font-family:DM Mono,monospace;'>Impacto $</th>"
-            f"<th style='padding:6px 10px;text-align:right;font-size:0.65rem;color:#636366;"
-            f"text-transform:uppercase;font-family:DM Mono,monospace;'>Impacto %</th>"
+            f"<thead><tr style='border-bottom:1px solid rgba(236,232,223,0.1);'>"
+            f"<th style='padding:6px 10px;text-align:left;font-size:0.65rem;color:#6b6861;"
+            f"text-transform:uppercase;font-family:IBM Plex Mono,monospace;'>Ticker</th>"
+            f"<th style='padding:6px 10px;text-align:right;font-size:0.65rem;color:#6b6861;"
+            f"text-transform:uppercase;font-family:IBM Plex Mono,monospace;'>Valor</th>"
+            f"<th style='padding:6px 10px;text-align:center;font-size:0.65rem;color:#6b6861;"
+            f"text-transform:uppercase;font-family:IBM Plex Mono,monospace;'>Beta</th>"
+            f"<th style='padding:6px 10px;text-align:right;font-size:0.65rem;color:#6b6861;"
+            f"text-transform:uppercase;font-family:IBM Plex Mono,monospace;'>Impacto $</th>"
+            f"<th style='padding:6px 10px;text-align:right;font-size:0.65rem;color:#6b6861;"
+            f"text-transform:uppercase;font-family:IBM Plex Mono,monospace;'>Impacto %</th>"
             f"</tr></thead><tbody>{_st_html_rows}</tbody></table>",
             unsafe_allow_html=True,
         )
@@ -9245,31 +9241,31 @@ def tab_stock_deep_dive() -> None:
     pl_usd   = (d["price"] - avg_cost) * shares
     pl_pct   = (d["price"] - avg_cost) / avg_cost if avg_cost > 0 else 0.0
     pos_val  = d["price"] * shares
-    chg_color = "#30d158" if d["change_1d"] >= 0 else "#ff453a"
-    pl_color  = "#30d158" if pl_pct >= 0 else "#ff453a"
+    chg_color = "#3fbf8f" if d["change_1d"] >= 0 else "#e2674a"
+    pl_color  = "#3fbf8f" if pl_pct >= 0 else "#e2674a"
 
     # ══════════════════════════════════════════════════════════
     # HEADER: nombre, precio, posición
     # ══════════════════════════════════════════════════════════
     st.markdown(f"""
-    <div style="background:linear-gradient(135deg,rgba(10,132,255,0.08),rgba(48,209,88,0.06));
-                border:1px solid rgba(255,255,255,0.08); border-radius:20px;
+    <div style="background:linear-gradient(135deg,rgba(111,155,216,0.08),rgba(63,191,143,0.06));
+                border:1px solid rgba(236,232,223,0.08); border-radius:20px;
                 padding:24px 28px; margin-bottom:20px;">
       <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:16px;">
         <div>
-          <div style="font-size:2.2rem; font-weight:800; color:#fff;
-                      font-family:'DM Mono',monospace; letter-spacing:-1px;">
+          <div style="font-size:2.2rem; font-weight:800; color:#f2efe8;
+                      font-family:'IBM Plex Mono',monospace; letter-spacing:-1px;">
             {selected}
           </div>
-          <div style="font-size:1rem; color:#aeaeb2; margin-top:2px;">{d['name']}</div>
-          <div style="font-size:0.8rem; color:#8e8e93; margin-top:4px;">
+          <div style="font-size:1rem; color:#b4b0a6; margin-top:2px;">{d['name']}</div>
+          <div style="font-size:0.8rem; color:#8f8b82; margin-top:4px;">
             {d['sector']} · {d['industry']} · {d.get('country','—')}
           </div>
         </div>
         <div style="text-align:right;">
-          <div style="font-size:2.5rem; font-weight:800; color:#fff;
-                      font-family:'DM Mono',monospace;">${d['price']:,.2f}</div>
-          <div style="font-size:1rem; color:{chg_color}; font-family:'DM Mono',monospace;">
+          <div style="font-size:2.5rem; font-weight:800; color:#f2efe8;
+                      font-family:'IBM Plex Mono',monospace;">${d['price']:,.2f}</div>
+          <div style="font-size:1rem; color:{chg_color}; font-family:'IBM Plex Mono',monospace;">
             {'▲' if d['change_1d']>=0 else '▼'} {abs(d['change_1d']):.2%} {price_day_label().lower()}
           </div>
         </div>
@@ -9289,7 +9285,7 @@ def tab_stock_deep_dive() -> None:
         up = d.get("upside")
         kpi_card("Upside Analistas",
                  f"{up:+.1%}" if up is not None else "—",
-                 accent="#30d158" if up and up>0 else "#ff453a")
+                 accent="#3fbf8f" if up and up>0 else "#e2674a")
 
     st.markdown("<br>", unsafe_allow_html=True)
 
@@ -9328,29 +9324,29 @@ def tab_stock_deep_dive() -> None:
             x=h.index, open=h["Open"], high=h["High"],
             low=h["Low"], close=h["Close"],
             name="Precio",
-            increasing_line_color="#30d158",
-            decreasing_line_color="#ff453a",
-            increasing_fillcolor="rgba(48,209,88,0.6)",
-            decreasing_fillcolor="rgba(255,69,58,0.6)",
+            increasing_line_color="#3fbf8f",
+            decreasing_line_color="#e2674a",
+            increasing_fillcolor="rgba(63,191,143,0.6)",
+            decreasing_fillcolor="rgba(226,103,74,0.6)",
         ), row=1, col=1)
 
         # Bollinger Bands
         fig.add_trace(go.Scatter(x=h.index, y=bb_up.reindex(h.index),
-                                  line=dict(color="rgba(255,214,10,0.4)", width=1, dash="dot"),
+                                  line=dict(color="rgba(227,178,60,0.4)", width=1, dash="dot"),
                                   name="BB Upper", showlegend=False), row=1, col=1)
         fig.add_trace(go.Scatter(x=h.index, y=bb_lo.reindex(h.index),
-                                  fill="tonexty", fillcolor="rgba(255,214,10,0.04)",
-                                  line=dict(color="rgba(255,214,10,0.4)", width=1, dash="dot"),
+                                  fill="tonexty", fillcolor="rgba(227,178,60,0.04)",
+                                  line=dict(color="rgba(227,178,60,0.4)", width=1, dash="dot"),
                                   name="Bollinger Bands"), row=1, col=1)
 
         # SMA lines
         if len(cl) >= 20:
             fig.add_trace(go.Scatter(x=h.index, y=sma20.reindex(h.index),
-                                      line=dict(color="#0a84ff", width=1.5),
+                                      line=dict(color="#6f9bd8", width=1.5),
                                       name="SMA 20"), row=1, col=1)
         if len(cl) >= 50:
             fig.add_trace(go.Scatter(x=h.index, y=sma50.reindex(h.index),
-                                      line=dict(color="#a78bfa", width=1.5),
+                                      line=dict(color="#b59cf0", width=1.5),
                                       name="SMA 50"), row=1, col=1)
 
         # Costo promedio: la línea solo si cae cerca del rango visible; si no,
@@ -9359,7 +9355,7 @@ def tab_stock_deep_dive() -> None:
             _lo, _hi = float(h["Low"].min()), float(h["High"].max())
             if _lo * 0.85 <= avg_cost <= _hi * 1.15:
                 fig.add_hline(y=avg_cost, line_dash="dash",
-                              line_color="rgba(255,214,10,0.8)",
+                              line_color="rgba(227,178,60,0.8)",
                               annotation_text=f"Tu costo ${avg_cost:.2f}",
                               annotation_position="top left", row=1, col=1)
             else:
@@ -9367,7 +9363,7 @@ def tab_stock_deep_dive() -> None:
                     x=0.01, y=0.98, xref="x domain", yref="y domain", showarrow=False,
                     xanchor="left", yanchor="top",
                     text=f"Tu costo ${avg_cost:.2f} ({'abajo' if avg_cost < _lo else 'arriba'} del rango)",
-                    font=dict(size=10, color="#ffd60a", family="DM Mono"),
+                    font=dict(size=10, color="#e3b23c", family="IBM Plex Mono"),
                     bgcolor="rgba(0,0,0,0.6)", row=1, col=1)
 
         # RSI
@@ -9377,11 +9373,11 @@ def tab_stock_deep_dive() -> None:
         rsi_s   = 100 - 100/(1 + gain_r/loss_r.replace(0,np.nan))
 
         fig.add_trace(go.Scatter(x=h.index, y=rsi_s.reindex(h.index),
-                                  line=dict(color="#fb923c", width=2),
+                                  line=dict(color="#e8964a", width=2),
                                   name="RSI(14)"), row=2, col=1)
-        fig.add_hline(y=70, line_color="rgba(255,69,58,0.4)",
+        fig.add_hline(y=70, line_color="rgba(226,103,74,0.4)",
                       line_dash="dot", row=2, col=1)
-        fig.add_hline(y=30, line_color="rgba(48,209,88,0.4)",
+        fig.add_hline(y=30, line_color="rgba(63,191,143,0.4)",
                       line_dash="dot", row=2, col=1)
 
         # MACD
@@ -9391,16 +9387,16 @@ def tab_stock_deep_dive() -> None:
         signal_s = macd_s.ewm(span=9).mean()
         hist_s   = macd_s - signal_s
 
-        colors_macd = ["#30d158" if v >= 0 else "#ff453a"
+        colors_macd = ["#3fbf8f" if v >= 0 else "#e2674a"
                        for v in hist_s.reindex(h.index).fillna(0)]
         fig.add_trace(go.Bar(x=h.index, y=hist_s.reindex(h.index),
                              marker_color=colors_macd, name="MACD Hist",
                              showlegend=False), row=3, col=1)
         fig.add_trace(go.Scatter(x=h.index, y=macd_s.reindex(h.index),
-                                  line=dict(color="#0a84ff", width=1.5),
+                                  line=dict(color="#6f9bd8", width=1.5),
                                   name="MACD"), row=3, col=1)
         fig.add_trace(go.Scatter(x=h.index, y=signal_s.reindex(h.index),
-                                  line=dict(color="#ff453a", width=1.5),
+                                  line=dict(color="#e2674a", width=1.5),
                                   name="Signal"), row=3, col=1)
 
         # Build layout without any keys we override, then merge overrides
@@ -9410,10 +9406,10 @@ def tab_stock_deep_dive() -> None:
             **_base,
             height=620,
             xaxis_rangeslider_visible=False,
-            yaxis=dict(gridcolor="rgba(255,255,255,0.04)", side="right"),
-            yaxis2=dict(title="RSI",  gridcolor="rgba(255,255,255,0.04)",
+            yaxis=dict(gridcolor="rgba(236,232,223,0.04)", side="right"),
+            yaxis2=dict(title="RSI",  gridcolor="rgba(236,232,223,0.04)",
                         range=[0, 100], side="right"),
-            yaxis3=dict(title="MACD", gridcolor="rgba(255,255,255,0.04)", side="right"),
+            yaxis3=dict(title="MACD", gridcolor="rgba(236,232,223,0.04)", side="right"),
             legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
         )
         st.plotly_chart(fig, width="stretch", config=PLOTLY_CONFIG)
@@ -9432,14 +9428,14 @@ def tab_stock_deep_dive() -> None:
             if val is None: return
             norm = (val - lo) / (hi - lo) if hi != lo else 0.5
             norm = max(0, min(1, norm))
-            c = "#30d158" if (norm > 0.6) == good_high else "#ff453a"
-            if 0.4 <= norm <= 0.6: c = "#ffd60a"
+            c = "#3fbf8f" if (norm > 0.6) == good_high else "#e2674a"
+            if 0.4 <= norm <= 0.6: c = "#e3b23c"
             st.markdown(
                 f"<div style='margin-bottom:10px;'>"
                 f"<div style='display:flex; justify-content:space-between; font-size:0.78rem;'>"
-                f"<span style='color:#aeaeb2'>{label}</span>"
-                f"<span style='color:#ffffff; font-family:var(--mono)'>{val:{fmt}}</span></div>"
-                f"<div style='background:rgba(255,255,255,0.05); border-radius:4px; height:6px; margin-top:3px;'>"
+                f"<span style='color:#b4b0a6'>{label}</span>"
+                f"<span style='color:#f2efe8; font-family:var(--mono)'>{val:{fmt}}</span></div>"
+                f"<div style='background:rgba(236,232,223,0.05); border-radius:4px; height:6px; margin-top:3px;'>"
                 f"<div style='width:{norm*100:.0f}%; background:{c}; height:6px; border-radius:4px;'></div></div>"
                 f"</div>", unsafe_allow_html=True)
 
@@ -9449,38 +9445,38 @@ def tab_stock_deep_dive() -> None:
 
         st.markdown(f"""
         <div style='font-family:var(--mono); font-size:0.82rem; line-height:2.0;'>
-        <span style='color:#8e8e93'>SMA 20</span>&emsp;
-        <span style='color:{"#30d158" if d.get("sma20") and price>d.get("sma20",0) else "#ff453a"}'>
+        <span style='color:#8f8b82'>SMA 20</span>&emsp;
+        <span style='color:{"#3fbf8f" if d.get("sma20") and price>d.get("sma20",0) else "#e2674a"}'>
         ${d.get("sma20",0):.2f} {"▲" if d.get("sma20") and price>d.get("sma20",0) else "▼"}</span><br>
-        <span style='color:#8e8e93'>SMA 50</span>&emsp;
-        <span style='color:{"#30d158" if d.get("sma50") and price>d.get("sma50",0) else "#ff453a"}'>
+        <span style='color:#8f8b82'>SMA 50</span>&emsp;
+        <span style='color:{"#3fbf8f" if d.get("sma50") and price>d.get("sma50",0) else "#e2674a"}'>
         ${d.get("sma50",0) or 0:.2f} {"▲" if d.get("sma50") and price>d.get("sma50",0) else "▼"}</span><br>
-        <span style='color:#8e8e93'>SMA 200</span>&emsp;
-        <span style='color:{"#30d158" if d.get("sma200") and price>d.get("sma200",0) else "#ff453a"}'>
+        <span style='color:#8f8b82'>SMA 200</span>&emsp;
+        <span style='color:{"#3fbf8f" if d.get("sma200") and price>d.get("sma200",0) else "#e2674a"}'>
         ${d.get("sma200",0) or 0:.2f} {"▲" if d.get("sma200") and price>d.get("sma200",0) else "▼"}</span><br>
-        <span style='color:#8e8e93'>MACD hist</span>&emsp;
-        <span style='color:{"#30d158" if (d.get("macd_hist") or 0)>0 else "#ff453a"}'>
+        <span style='color:#8f8b82'>MACD hist</span>&emsp;
+        <span style='color:{"#3fbf8f" if (d.get("macd_hist") or 0)>0 else "#e2674a"}'>
         {d.get("macd_hist",0) or 0:+.3f}</span><br>
-        <span style='color:#8e8e93'>52S Máx</span>&emsp;
-        <span style='color:#ffffff'>${d.get("wk52_high",0):.2f}
+        <span style='color:#8f8b82'>52S Máx</span>&emsp;
+        <span style='color:#f2efe8'>${d.get("wk52_high",0):.2f}
         ({d.get("from_ath",0)*100:+.1f}%)</span><br>
-        <span style='color:#8e8e93'>52S Mín</span>&emsp;
-        <span style='color:#ffffff'>${d.get("wk52_low",0):.2f}
+        <span style='color:#8f8b82'>52S Mín</span>&emsp;
+        <span style='color:#f2efe8'>${d.get("wk52_low",0):.2f}
         ({d.get("from_atl",0)*100:+.1f}%)</span><br>
-        <span style='color:#8e8e93'>Beta</span>&emsp;
-        <span style='color:#ffffff'>{d.get("beta") or "N/D"}</span>
+        <span style='color:#8f8b82'>Beta</span>&emsp;
+        <span style='color:#f2efe8'>{d.get("beta") or "N/D"}</span>
         </div>
         """, unsafe_allow_html=True)
 
-        st.markdown("<br><b style='color:#aeaeb2; font-size:0.78rem;'>RETORNOS</b>", unsafe_allow_html=True)
+        st.markdown("<br><b style='color:#b4b0a6; font-size:0.78rem;'>RETORNOS</b>", unsafe_allow_html=True)
         for label, key in [("1 Semana","ret_1w"),("1 Mes","ret_1m"),
                             ("3 Meses","ret_3m"),("6 Meses","ret_6m"),("1 Año","ret_1y")]:
             v = d.get(key)
             if v is not None:
-                c = "#30d158" if v >= 0 else "#ff453a"
+                c = "#3fbf8f" if v >= 0 else "#e2674a"
                 st.markdown(
                     f"<span style='font-family:var(--mono);font-size:0.82rem;"
-                    f"color:#8e8e93'>{label}</span>&emsp;"
+                    f"color:#8f8b82'>{label}</span>&emsp;"
                     f"<span style='color:{c};font-weight:700;font-family:var(--mono)'>"
                     f"{v:+.2%}</span><br>", unsafe_allow_html=True)
 
@@ -9488,10 +9484,10 @@ def tab_stock_deep_dive() -> None:
         section("FUNDAMENTAL")
         def _row(label, val, fmt=".2f", is_pct=False, good_high=True):
             if val is None: return
-            c = "#aeaeb2"
+            c = "#b4b0a6"
             try:
                 if is_pct:
-                    c = "#30d158" if (val > 0) == good_high else "#ff453a"
+                    c = "#3fbf8f" if (val > 0) == good_high else "#e2674a"
                     disp = f"{val:.1%}"
                 else:
                     disp = f"{val:{fmt}}"
@@ -9500,8 +9496,8 @@ def tab_stock_deep_dive() -> None:
             st.markdown(
                 f"<div style='display:flex;justify-content:space-between;"
                 f"font-size:0.82rem;margin-bottom:6px;border-bottom:1px solid "
-                f"rgba(255,255,255,0.04);padding-bottom:6px;'>"
-                f"<span style='color:#8e8e93'>{label}</span>"
+                f"rgba(236,232,223,0.04);padding-bottom:6px;'>"
+                f"<span style='color:#8f8b82'>{label}</span>"
                 f"<span style='color:{c};font-family:var(--mono);font-weight:600'>{disp}</span>"
                 f"</div>", unsafe_allow_html=True)
 
@@ -9511,34 +9507,34 @@ def tab_stock_deep_dive() -> None:
             st.markdown(
                 f"<div style='display:flex;justify-content:space-between;"
                 f"font-size:0.82rem;margin-bottom:6px;border-bottom:1px solid "
-                f"rgba(255,255,255,0.04);padding-bottom:6px;'>"
-                f"<span style='color:#8e8e93'>{label}</span>"
-                f"<span style='color:#ffffff;font-family:var(--mono)'>{disp}</span>"
+                f"rgba(236,232,223,0.04);padding-bottom:6px;'>"
+                f"<span style='color:#8f8b82'>{label}</span>"
+                f"<span style='color:#f2efe8;font-family:var(--mono)'>{disp}</span>"
                 f"</div>", unsafe_allow_html=True)
 
-        st.markdown("<span style='color:#8e8e93;font-size:0.72rem;'>VALUACIÓN</span>", unsafe_allow_html=True)
+        st.markdown("<span style='color:#8f8b82;font-size:0.72rem;'>VALUACIÓN</span>", unsafe_allow_html=True)
         _row("P/E trailing",  d.get("pe"),         ".1f")
         _row("P/E forward",   d.get("forward_pe"), ".1f")
         _row("PEG",           d.get("peg"),         ".2f")
         _row("EV/EBITDA",     d.get("ev_ebitda"),  ".1f")
         _row("P/Book",        d.get("pb"),          ".2f")
         _row("P/Sales",       d.get("ps"),          ".2f")
-        st.markdown("<br><span style='color:#8e8e93;font-size:0.72rem;'>RENTABILIDAD</span>", unsafe_allow_html=True)
+        st.markdown("<br><span style='color:#8f8b82;font-size:0.72rem;'>RENTABILIDAD</span>", unsafe_allow_html=True)
         _row("ROE",           d.get("roe"),          ".1%", True, True)
         _row("ROA",           d.get("roa"),          ".1%", True, True)
         _row("Margen Bruto",  d.get("gross_margin"), ".1%", True, True)
         _row("Margen Neto",   d.get("profit_margin"),".1%", True, True)
         _row("Margen Op.",    d.get("op_margin"),    ".1%", True, True)
-        st.markdown("<br><span style='color:#8e8e93;font-size:0.72rem;'>CRECIMIENTO</span>", unsafe_allow_html=True)
+        st.markdown("<br><span style='color:#8f8b82;font-size:0.72rem;'>CRECIMIENTO</span>", unsafe_allow_html=True)
         _row("Crec. Ingresos",  d.get("rev_growth"),   ".1%", True, True)
         _row("Crec. Ganancias", d.get("earn_growth"),  ".1%", True, True)
         _row("Crec. Gan. QoQ",  d.get("earn_qgrowth"), ".1%", True, True)
-        st.markdown("<br><span style='color:#8e8e93;font-size:0.72rem;'>SALUD FINANCIERA</span>", unsafe_allow_html=True)
+        st.markdown("<br><span style='color:#8f8b82;font-size:0.72rem;'>SALUD FINANCIERA</span>", unsafe_allow_html=True)
         _row("Deuda/Capital",   d.get("debt_equity"),   ".1f")
         _row("Current Ratio",   d.get("current_ratio"), ".2f")
         _row("Quick Ratio",     d.get("quick_ratio"),   ".2f")
         _row("Dividendo",       d.get("dividend_yield"),".2%", True, True)
-        st.markdown("<br><span style='color:#8e8e93;font-size:0.72rem;'>TAMAÑO</span>", unsafe_allow_html=True)
+        st.markdown("<br><span style='color:#8f8b82;font-size:0.72rem;'>TAMAÑO</span>", unsafe_allow_html=True)
         for lbl, v in [("Market Cap",d.get("mktcap")),("EBITDA",d.get("ebitda")),
                        ("Revenue",d.get("revenue")),("FCF",d.get("fcf")),
                        ("Cash",d.get("cash")),("Deuda Total",d.get("total_debt"))]:
@@ -9546,21 +9542,21 @@ def tab_stock_deep_dive() -> None:
                 st.markdown(
                     f"<div style='display:flex;justify-content:space-between;"
                     f"font-size:0.82rem;margin-bottom:6px;border-bottom:1px solid "
-                    f"rgba(255,255,255,0.04);padding-bottom:6px;'>"
-                    f"<span style='color:#8e8e93'>{lbl}</span>"
-                    f"<span style='color:#ffffff;font-family:var(--mono)'>{_fmt_big(v)}</span>"
+                    f"rgba(236,232,223,0.04);padding-bottom:6px;'>"
+                    f"<span style='color:#8f8b82'>{lbl}</span>"
+                    f"<span style='color:#f2efe8;font-family:var(--mono)'>{_fmt_big(v)}</span>"
                     f"</div>", unsafe_allow_html=True)
 
     with col_an:
         section("ANALISTAS & EVENTOS")
         emoji_k, label_k, color_k = _analyst_badge(d.get("analyst_key",""))
         st.markdown(f"""
-        <div style='background:rgba(255,255,255,0.04); border-radius:14px;
+        <div style='background:rgba(236,232,223,0.04); border-radius:10px;
                     padding:16px; margin-bottom:16px; text-align:center;'>
           <div style='font-size:2rem;'>{emoji_k}</div>
           <div style='font-size:1.2rem; font-weight:700; color:{color_k};
                       font-family:var(--mono); margin-top:6px;'>{label_k}</div>
-          <div style='font-size:0.8rem; color:#8e8e93; margin-top:4px;'>
+          <div style='font-size:0.8rem; color:#8f8b82; margin-top:4px;'>
             {d['n_analysts']} analistas</div>
         </div>
         """, unsafe_allow_html=True)
@@ -9569,14 +9565,14 @@ def tab_stock_deep_dive() -> None:
         if d.get("target_mean"):
             tm, tl, th = d["target_mean"], d.get("target_low",0), d.get("target_high",0)
             up = d.get("upside", 0) or 0
-            c_up = "#30d158" if up > 0 else "#ff453a"
+            c_up = "#3fbf8f" if up > 0 else "#e2674a"
             st.markdown(f"""
             <div style='font-family:var(--mono); font-size:0.83rem; line-height:2.0;'>
-            <span style='color:#8e8e93'>Precio obj. medio</span>&emsp;
-            <b style='color:#ffffff'>${tm:.2f}</b>
+            <span style='color:#8f8b82'>Precio obj. medio</span>&emsp;
+            <b style='color:#f2efe8'>${tm:.2f}</b>
             <span style='color:{c_up}; font-size:0.78rem;'> ({up:+.1%})</span><br>
-            <span style='color:#8e8e93'>Rango objetivo</span>&emsp;
-            <span style='color:#ffffff'>${tl:.2f} – ${th:.2f}</span>
+            <span style='color:#8f8b82'>Rango objetivo</span>&emsp;
+            <span style='color:#f2efe8'>${tl:.2f} – ${th:.2f}</span>
             </div>
             """, unsafe_allow_html=True)
 
@@ -9586,17 +9582,17 @@ def tab_stock_deep_dive() -> None:
             bpct = d["buy"]/total_an; hpct = d["hold"]/total_an; spct = d["sell"]/total_an
             st.markdown(
                 f'<div style="display:flex; height:12px; border-radius:6px; overflow:hidden; margin:12px 0;">'
-                f'<div style="width:{bpct*100:.0f}%; background:#30d158;"></div>'
-                f'<div style="width:{hpct*100:.0f}%; background:#ffd60a;"></div>'
-                f'<div style="width:{spct*100:.0f}%; background:#ff453a;"></div></div>'
-                f'<div style="font-size:0.72rem; color:#8e8e93; font-family:var(--mono);">'
+                f'<div style="width:{bpct*100:.0f}%; background:#3fbf8f;"></div>'
+                f'<div style="width:{hpct*100:.0f}%; background:#e3b23c;"></div>'
+                f'<div style="width:{spct*100:.0f}%; background:#e2674a;"></div></div>'
+                f'<div style="font-size:0.72rem; color:#8f8b82; font-family:var(--mono);">'
                 f'🟢 {d["buy"]} &nbsp; 🟡 {d["hold"]} &nbsp; 🔴 {d["sell"]}</div>',
                 unsafe_allow_html=True
             )
 
         st.markdown("<br>", unsafe_allow_html=True)
         # Eventos
-        st.markdown("<span style='color:#8e8e93;font-size:0.72rem;font-weight:600;'>PRÓXIMOS EVENTOS</span>", unsafe_allow_html=True)
+        st.markdown("<span style='color:#8f8b82;font-size:0.72rem;font-weight:600;'>PRÓXIMOS EVENTOS</span>", unsafe_allow_html=True)
         earn_d = d.get("next_earn_date")
         div_d  = d.get("ex_div_date")
         if earn_d:
@@ -9608,7 +9604,7 @@ def tab_stock_deep_dive() -> None:
 
         st.markdown("<br>", unsafe_allow_html=True)
         # Noticias
-        st.markdown("<span style='color:#8e8e93;font-size:0.72rem;font-weight:600;'>NOTICIAS RECIENTES</span>", unsafe_allow_html=True)
+        st.markdown("<span style='color:#8f8b82;font-size:0.72rem;font-weight:600;'>NOTICIAS RECIENTES</span>", unsafe_allow_html=True)
         for n in d.get("news", [])[:6]:
             if n["title"]:
                 age_s = f" *{n['age']}*" if n.get("age") else ""
@@ -9684,32 +9680,32 @@ def show_onboarding() -> None:
 }
 .ob-wrap { animation: _ob_fade .6s ease-out both; }
 .ob-step {
-    background: rgba(22,22,31,0.8);
-    border: 1px solid rgba(255,255,255,0.07);
-    border-radius: 18px;
+    background: rgba(20,23,22,0.8);
+    border: 1px solid rgba(236,232,223,0.07);
+    border-radius:12px;
     padding: 22px 24px;
     text-align: center;
     transition: border-color .2s;
 }
-.ob-step:hover { border-color: rgba(10,132,255,0.4); }
+.ob-step:hover { border-color: rgba(111,155,216,0.4); }
 .ob-num {
     width: 40px; height: 40px; border-radius: 50%;
-    background: rgba(10,132,255,0.15);
-    border: 1.5px solid rgba(10,132,255,0.4);
+    background: rgba(111,155,216,0.15);
+    border: 1.5px solid rgba(111,155,216,0.4);
     display: flex; align-items: center; justify-content: center;
-    font-family: DM Mono, monospace; font-weight: 700;
-    color: #0a84ff; font-size: 1rem; margin: 0 auto 14px;
+    font-family: IBM Plex Mono, monospace; font-weight: 700;
+    color: #6f9bd8; font-size: 1rem; margin: 0 auto 14px;
 }
 </style>
 
 <div class="ob-wrap">
   <div style="text-align:center; padding: 40px 0 30px;">
     <div style="font-size:3.5rem; margin-bottom:12px;">📊</div>
-    <div style="font-size:2rem; font-weight:800; color:#fff;
-                font-family:DM Mono,monospace; letter-spacing:-1px;">
+    <div style="font-size:2rem; font-weight:800; color:#f2efe8;
+                font-family:IBM Plex Mono,monospace; letter-spacing:-1px;">
       Portfolio Manager
     </div>
-    <div style="font-size:1rem; color:#8e8e93; margin-top:8px;">
+    <div style="font-size:1rem; color:#8f8b82; margin-top:8px;">
       Gestión inteligente de portafolios · Análisis técnico y fundamental · Rebalanceo óptimo
     </div>
   </div>
@@ -9733,18 +9729,18 @@ def show_onboarding() -> None:
             st.markdown(f"""
 <div class="ob-step">
   <div class="ob-num">{num}</div>
-  <div style="font-weight:700;color:#ffffff;margin-bottom:8px;">{title}</div>
-  <div style="font-size:0.82rem;color:#8e8e93;line-height:1.6;">{desc}</div>
+  <div style="font-weight:700;color:#f2efe8;margin-bottom:8px;">{title}</div>
+  <div style="font-size:0.82rem;color:#8f8b82;line-height:1.6;">{desc}</div>
 </div>""", unsafe_allow_html=True)
 
     st.markdown("<br>", unsafe_allow_html=True)
 
     # Quick-start: demo data
     st.markdown("""
-<div style="background:rgba(10,132,255,0.06);border:1px solid rgba(10,132,255,0.2);
-            border-radius:14px;padding:16px 20px;text-align:center;">
-  <span style="font-size:0.85rem;color:#aeaeb2;">
-  ✨ <b style="color:#ffffff;">Tip:</b> Puedes importar directamente desde un CSV de GBM, 
+<div style="background:rgba(111,155,216,0.06);border:1px solid rgba(111,155,216,0.2);
+            border-radius:10px;padding:16px 20px;text-align:center;">
+  <span style="font-size:0.85rem;color:#b4b0a6;">
+  ✨ <b style="color:#f2efe8;">Tip:</b> Puedes importar directamente desde un CSV de GBM, 
   IBKR o cualquier broker usando el importador de la pestaña <b>Portfolio Editor</b>.
   </span>
 </div>""", unsafe_allow_html=True)
@@ -9883,17 +9879,17 @@ def render_alerts_banner(triggered: list[dict]) -> None:
     if not triggered:
         return
     import re, html as _html
-    sev_rgb = {"error": "255,69,58", "warning": "255,214,10",
-               "success": "48,209,88", "info": "10,132,255"}
+    sev_rgb = {"error": "226,103,74", "warning": "227,178,60",
+               "success": "63,191,143", "info": "111,155,216"}
     chips = ""
     for a in triggered:
         rgb = sev_rgb.get(a.get("severity", "info"), sev_rgb["info"])
-        msg = re.sub(r"\*\*(.+?)\*\*", r"<b style='color:#fff;'>\1</b>", _html.escape(a["message"]))
+        msg = re.sub(r"\*\*(.+?)\*\*", r"<b style='color:#f2efe8;'>\1</b>", _html.escape(a["message"]))
         msg = msg.replace("$", "&#36;")   # dos "$" en una línea se interpretarían como LaTeX
         chips += (f"<span style='display:inline-block;background:rgba({rgb},0.09);"
                   f"border:1px solid rgba({rgb},0.3);border-left:3px solid rgb({rgb});"
                   f"border-radius:8px;padding:5px 11px;margin:0 6px 6px 0;font-size:0.78rem;"
-                  f"color:#d1d1d6;'>{msg}</span>")
+                  f"color:#d6d2c8;'>{msg}</span>")
     st.markdown(f"<div style='margin-bottom:8px;'>{chips}</div>", unsafe_allow_html=True)
     notify_alerts(triggered)
 
@@ -9980,11 +9976,11 @@ def tab_thesis() -> None:
     # ── Indicador de cobertura ──────────────────────────────
     covered  = sum(1 for t in tickers if thesis.get(t, {}).get("thesis","").strip())
     st.markdown(f"""
-<div style="background:rgba(10,132,255,0.07);border:1px solid rgba(10,132,255,0.2);
+<div style="background:rgba(111,155,216,0.07);border:1px solid rgba(111,155,216,0.2);
             border-radius:12px;padding:12px 18px;margin-bottom:16px;
-            font-family:DM Mono,monospace;font-size:0.82rem;color:#aeaeb2;">
+            font-family:IBM Plex Mono,monospace;font-size:0.82rem;color:#b4b0a6;">
   📝 Tesis documentadas:
-  <b style="color:{'#30d158' if covered==len(tickers) else '#ffd60a'}">
+  <b style="color:{'#3fbf8f' if covered==len(tickers) else '#e3b23c'}">
     {covered}/{len(tickers)}</b> posiciones
   {'✓ Todas documentadas' if covered==len(tickers) else '— documenta las restantes para mejor seguimiento'}
 </div>""", unsafe_allow_html=True)
@@ -10002,9 +9998,9 @@ def tab_thesis() -> None:
         th = thesis.get(t, {})
         has_thesis = bool(th.get("thesis","").strip())
 
-        clr_pl = "#30d158" if pl_pct >= 0 else "#ff453a"
-        clr_chg = "#30d158" if chg >= 0 else "#ff453a"
-        border = "rgba(48,209,88,0.2)" if has_thesis else "rgba(255,255,255,0.06)"
+        clr_pl = "#3fbf8f" if pl_pct >= 0 else "#e2674a"
+        clr_chg = "#3fbf8f" if chg >= 0 else "#e2674a"
+        border = "rgba(63,191,143,0.2)" if has_thesis else "rgba(236,232,223,0.06)"
 
         with st.expander(
             f"{'✅' if has_thesis else '📝'} **{t}** — "
@@ -10082,11 +10078,11 @@ def tab_thesis() -> None:
                 # Métricas de la posición
                 if new_target > 0:
                     upside = (new_target - price) / price if price > 0 else 0
-                    up_c   = "#30d158" if upside > 0 else "#ff453a"
+                    up_c   = "#3fbf8f" if upside > 0 else "#e2674a"
                     kpi_card("Upside a objetivo", f"{upside:+.1%}", accent=up_c)
                 if new_stop > 0 and avg_cost > 0:
                     risk = (new_stop - avg_cost) / avg_cost
-                    kpi_card("Riesgo (stop)", f"{risk:.1%}", accent="#ff453a")
+                    kpi_card("Riesgo (stop)", f"{risk:.1%}", accent="#e2674a")
                 kpi_card("P&L actual", f"{pl_pct:+.1%}", accent=clr_pl)
 
                 # Estado de la tesis
@@ -10178,8 +10174,8 @@ def tab_alerts() -> None:
             for i, al in enumerate(alerts):
                 active = al.get("active", True)
                 st.markdown(
-                    f"<div style='font-family:DM Mono,monospace;font-size:0.78rem;"
-                    f"color:{'#ffffff' if active else '#8e8e93'};padding:4px 0;'>"
+                    f"<div style='font-family:IBM Plex Mono,monospace;font-size:0.78rem;"
+                    f"color:{'#f2efe8' if active else '#8f8b82'};padding:4px 0;'>"
                     f"{'✅' if active else '⏸️'} <b>{al['ticker']}</b> — "
                     f"{al['label']}"
                     f"{(' @ $'+str(al['threshold'])) if al['type'] in ('price_above','price_below') else ''}"
@@ -10253,9 +10249,9 @@ def _sidebar_settings() -> None:
     if _ak_from_secrets:
         # Viene de Streamlit Secrets — solo mostrar estado
         st.sidebar.markdown(
-            "<div style='background:rgba(48,209,88,0.07);border:1px solid rgba(48,209,88,0.2);"
-            "border-radius:10px;padding:8px 12px;font-size:0.78rem;color:#30d158;"
-            "font-family:DM Mono,monospace;'>✓ API Key configurada via Secrets</div>",
+            "<div style='background:rgba(63,191,143,0.07);border:1px solid rgba(63,191,143,0.2);"
+            "border-radius:10px;padding:8px 12px;font-size:0.78rem;color:#3fbf8f;"
+            "font-family:IBM Plex Mono,monospace;'>✓ API Key configurada via Secrets</div>",
             unsafe_allow_html=True,
         )
     else:
@@ -10307,27 +10303,27 @@ def _sidebar_settings() -> None:
             pass
         _needs_secrets_tip = not (_gist_id_in_secrets and _token_in_secrets)
         st.sidebar.markdown(
-            f"<div style='background:rgba(48,209,88,0.07);border:1px solid "
-            f"rgba(48,209,88,0.2);border-radius:10px;padding:10px 12px;'>"
-            f"<div style='font-size:0.6rem;color:#8e8e93;font-family:DM Mono,monospace;"
+            f"<div style='background:rgba(63,191,143,0.07);border:1px solid "
+            f"rgba(63,191,143,0.2);border-radius:10px;padding:10px 12px;'>"
+            f"<div style='font-size:0.6rem;color:#8f8b82;font-family:IBM Plex Mono,monospace;"
             f"text-transform:uppercase;letter-spacing:.8px;'>GITHUB GIST · CONECTADO</div>"
-            f"<div style='font-size:1rem;font-weight:700;color:#30d158;"
-            f"font-family:DM Mono,monospace;margin-top:3px;'>"
+            f"<div style='font-size:1rem;font-weight:700;color:#3fbf8f;"
+            f"font-family:IBM Plex Mono,monospace;margin-top:3px;'>"
             f"✓ {_pf_count} portafolio{'s' if _pf_count != 1 else ''}</div>"
-            f"<div style='font-size:0.68rem;color:#636366;font-family:DM Mono,monospace;"
+            f"<div style='font-size:0.68rem;color:#6b6861;font-family:IBM Plex Mono,monospace;"
             f"margin-top:2px;'>ID: {_gist_id_short}</div>"
             f"</div>",
             unsafe_allow_html=True,
         )
         if _needs_secrets_tip:
             st.sidebar.markdown(
-                "<div style='background:rgba(255,214,10,0.06);border:1px solid rgba(255,214,10,0.18);"
+                "<div style='background:rgba(227,178,60,0.06);border:1px solid rgba(227,178,60,0.18);"
                 "border-radius:8px;padding:8px 10px;margin-top:6px;font-size:0.68rem;"
-                "color:#ffd60a;font-family:DM Mono,monospace;'>"
+                "color:#e3b23c;font-family:IBM Plex Mono,monospace;'>"
                 "⚠️ <b>Para no volver a perder datos:</b><br>"
                 "Agrega en Streamlit Secrets:<br>"
-                "<code style='color:#aeaeb2;font-size:0.65rem;'>GITHUB_TOKEN = \"ghp_...\"</code><br>"
-                f"<code style='color:#aeaeb2;font-size:0.65rem;'>GITHUB_GIST_ID = \"{_gh_gist_id}\"</code>"
+                "<code style='color:#b4b0a6;font-size:0.65rem;'>GITHUB_TOKEN = \"ghp_...\"</code><br>"
+                f"<code style='color:#b4b0a6;font-size:0.65rem;'>GITHUB_GIST_ID = \"{_gh_gist_id}\"</code>"
                 "</div>",
                 unsafe_allow_html=True,
             )
@@ -10358,11 +10354,11 @@ def _sidebar_settings() -> None:
                     st.error("No se pudo crear el Gist. Verifica el token.")
     else:
         st.sidebar.markdown(
-            "<div style='background:rgba(255,214,10,0.06);border:1px solid rgba(255,214,10,0.18);"
-            "border-radius:10px;padding:10px 12px;font-size:0.78rem;color:#ffd60a;"
-            "font-family:DM Mono,monospace;'>"
+            "<div style='background:rgba(227,178,60,0.06);border:1px solid rgba(227,178,60,0.18);"
+            "border-radius:10px;padding:10px 12px;font-size:0.78rem;color:#e3b23c;"
+            "font-family:IBM Plex Mono,monospace;'>"
             "Sin GitHub — los datos se pierden al reiniciar.<br>"
-            "<span style='color:#8e8e93;font-size:0.7rem;'>Agrega tu token para persistencia automática.</span>"
+            "<span style='color:#8f8b82;font-size:0.7rem;'>Agrega tu token para persistencia automática.</span>"
             "</div>",
             unsafe_allow_html=True,
         )
@@ -10399,13 +10395,13 @@ def _sidebar_settings() -> None:
         _rate_ok = _cetes_fecha != "fallback"
         if _rate_ok:
             st.sidebar.markdown(
-                f"<div style='background:rgba(48,209,88,0.07);border:1px solid "
-                f"rgba(48,209,88,0.2);border-radius:10px;padding:10px 12px;'>"
-                f"<div style='font-size:0.6rem;color:#8e8e93;font-family:DM Mono,monospace;"
+                f"<div style='background:rgba(63,191,143,0.07);border:1px solid "
+                f"rgba(63,191,143,0.2);border-radius:10px;padding:10px 12px;'>"
+                f"<div style='font-size:0.6rem;color:#8f8b82;font-family:IBM Plex Mono,monospace;"
                 f"text-transform:uppercase;letter-spacing:.8px;'>CETES 28D · {_cetes_fecha}</div>"
-                f"<div style='font-size:1.4rem;font-weight:800;color:#30d158;"
-                f"font-family:DM Mono,monospace;letter-spacing:-1px;'>{_cetes_rate*100:.2f}%</div>"
-                f"<div style='font-size:0.68rem;color:#8e8e93;font-family:DM Mono,monospace;"
+                f"<div style='font-size:1.4rem;font-weight:800;color:#3fbf8f;"
+                f"font-family:IBM Plex Mono,monospace;letter-spacing:-1px;'>{_cetes_rate*100:.2f}%</div>"
+                f"<div style='font-size:0.68rem;color:#8f8b82;font-family:IBM Plex Mono,monospace;"
                 f"margin-top:2px;'>{'via Secrets' if _bnx_from_secrets else 'Tasa libre de riesgo'} · Banxico SIE</div>"
                 f"</div>",
                 unsafe_allow_html=True,
@@ -10422,11 +10418,11 @@ def _sidebar_settings() -> None:
     else:
         st.session_state["rf_rate"] = 0.09
         st.sidebar.markdown(
-            "<div style='background:rgba(255,214,10,0.06);border:1px solid rgba(255,214,10,0.18);"
-            "border-radius:10px;padding:10px 12px;font-size:0.78rem;color:#ffd60a;"
-            "font-family:DM Mono,monospace;'>"
+            "<div style='background:rgba(227,178,60,0.06);border:1px solid rgba(227,178,60,0.18);"
+            "border-radius:10px;padding:10px 12px;font-size:0.78rem;color:#e3b23c;"
+            "font-family:IBM Plex Mono,monospace;'>"
             "Sin token Banxico — usando 9.0% por defecto.<br>"
-            "<span style='color:#8e8e93;font-size:0.7rem;'>Agrega BANXICO_TOKEN en Streamlit Secrets.</span>"
+            "<span style='color:#8f8b82;font-size:0.7rem;'>Agrega BANXICO_TOKEN en Streamlit Secrets.</span>"
             "</div>",
             unsafe_allow_html=True,
         )
@@ -10509,29 +10505,29 @@ def sidebar() -> None:
         _saved_at = st.session_state.get("_last_saved_at")
         _save_txt = (f"☁️ guardado {_saved_at}" if _saved_at else "☁️ guardado automático")
         st.sidebar.markdown(f"""
-<div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.07);
+<div style="background:rgba(236,232,223,0.03);border:1px solid rgba(236,232,223,0.07);
             border-radius:12px;padding:12px 14px;margin-top:4px;">
-  <div style="font-size:0.58rem;font-weight:700;letter-spacing:1.5px;color:#636366;
-              text-transform:uppercase;font-family:DM Mono,monospace;margin-bottom:8px;">
+  <div style="font-size:0.58rem;font-weight:700;letter-spacing:1.5px;color:#6b6861;
+              text-transform:uppercase;font-family:IBM Plex Mono,monospace;margin-bottom:8px;">
     PORTAFOLIO ACTIVO</div>
-  <div style="font-family:DM Mono,monospace;font-weight:800;font-size:0.95rem;
-              color:#ffffff;margin-bottom:6px;">📁 {pname}</div>
+  <div style="font-family:IBM Plex Mono,monospace;font-weight:800;font-size:0.95rem;
+              color:#f2efe8;margin-bottom:6px;">📁 {pname}</div>
   <div style="display:flex;justify-content:space-between;margin-top:2px;">
-    <span style="font-size:0.75rem;color:#8e8e93;font-family:DM Mono,monospace;">
+    <span style="font-size:0.75rem;color:#8f8b82;font-family:IBM Plex Mono,monospace;">
       {n_pos} posiciones · vs {bench}</span>
   </div>
-  <div style="font-size:0.66rem;color:#30d158;font-family:DM Mono,monospace;margin-top:6px;">
+  <div style="font-size:0.66rem;color:#3fbf8f;font-family:IBM Plex Mono,monospace;margin-top:6px;">
     {_save_txt}</div>
 </div>
         """, unsafe_allow_html=True)
     else:
         st.sidebar.markdown("""
-<div style="background:rgba(255,214,10,0.06);border:1px solid rgba(255,214,10,0.2);
-            border-radius:10px;padding:10px 12px;font-size:0.8rem;color:#ffd60a;
-            font-family:DM Mono,monospace;">
+<div style="background:rgba(227,178,60,0.06);border:1px solid rgba(227,178,60,0.2);
+            border-radius:10px;padding:10px 12px;font-size:0.8rem;color:#e3b23c;
+            font-family:IBM Plex Mono,monospace;">
   Sin portafolio guardado.<br>
-  <span style="color:#8e8e93;font-size:0.72rem;">
-    Ve a <b style="color:#aeaeb2;">💼 Portfolio</b>, ponle nombre y guarda.</span>
+  <span style="color:#8f8b82;font-size:0.72rem;">
+    Ve a <b style="color:#b4b0a6;">💼 Portfolio</b>, ponle nombre y guarda.</span>
 </div>
         """, unsafe_allow_html=True)
     if st.session_state.get("_autosave_error"):
@@ -10548,7 +10544,7 @@ def sidebar() -> None:
         _compute_rf_rate()
 
     st.sidebar.markdown(
-        "<div style='font-size:0.65rem;color:#48484a;font-family:DM Mono,monospace;"
+        "<div style='font-size:0.65rem;color:#4a4844;font-family:IBM Plex Mono,monospace;"
         "text-align:center;margin-top:18px;'>Portfolio Manager · v3.0</div>",
         unsafe_allow_html=True,
     )
@@ -10598,12 +10594,12 @@ def render_market_bar() -> None:
     m = _get_market_status()
     now = m["now_et"]
     st_map = {
-        "open":    ("ABIERTO",      "#30d158", "48,209,88"),
-        "pre":     ("PRE-MARKET",   "#ffd60a", "255,214,10"),
-        "post":    ("AFTER-HOURS",  "#ff9f0a", "255,159,10"),
-        "closed":  ("CERRADO",      "#8e8e93", "142,142,147"),
-        "weekend": ("FIN DE SEMANA", "#8e8e93", "142,142,147"),
-        "holiday": ("FERIADO",      "#ff453a", "255,69,58"),
+        "open":    ("ABIERTO",      "#3fbf8f", "63,191,143"),
+        "pre":     ("PRE-MARKET",   "#e3b23c", "227,178,60"),
+        "post":    ("AFTER-HOURS",  "#e8964a", "232,150,74"),
+        "closed":  ("CERRADO",      "#8f8b82", "143,139,130"),
+        "weekend": ("FIN DE SEMANA", "#8f8b82", "143,139,130"),
+        "holiday": ("FERIADO",      "#e2674a", "226,103,74"),
     }
     label, clr, rgb = st_map[m["status"]]
     nxt = m["next_open_dt"]
@@ -10612,13 +10608,13 @@ def render_market_bar() -> None:
         main = (f"Cierra en <b>{_fmt_duration(m['close_dt'] - now)}</b> · "
                 f"{_fmt_hour_both(m['close_dt'])}")
         if m["early_close"]:
-            main += f" · <span style='color:#ff9f0a;'>cierre temprano ({m['early_close']})</span>"
+            main += f" · <span style='color:#e8964a;'>cierre temprano ({m['early_close']})</span>"
     elif m["status"] == "pre":
         main = f"Abre en <b>{_fmt_duration(nxt - now)}</b> · {_fmt_hour_both(nxt)}"
     else:
         why = ""
         if m["status"] == "holiday":
-            why = f"<b style='color:#ff453a;'>{m['holiday_name']}</b> · "
+            why = f"<b style='color:#e2674a;'>{m['holiday_name']}</b> · "
         elif m["status"] == "post":
             why = "Operaciones fuera de horario hasta 20:00 NY · "
         main = (f"{why}Abre <b>{_fmt_dia(nxt.date())}</b> en <b>{_fmt_duration(nxt - now)}</b>"
@@ -10636,24 +10632,24 @@ def render_market_bar() -> None:
     if m["status"] != "open":
         fut = fetch_futures_quotes()
         fut_txt = " ".join(
-            f"{k} <b style='color:{'#30d158' if v >= 0 else '#ff453a'};'>"
+            f"{k} <b style='color:{'#3fbf8f' if v >= 0 else '#e2674a'};'>"
             f"{'▲' if v >= 0 else '▼'}{abs(v):.2%}</b>" for k, v in fut.items())
 
     now_mx = now.tz_convert(_MX_TZ)
-    seg = "<span style='color:#3a3a3c;margin:0 10px;'>|</span>"
+    seg = "<span style='color:#3a3835;margin:0 10px;'>|</span>"
     # Cada segmento en su <span>: dentro de un flex, el texto suelto pierde los espacios
     parts = [f"<span>{p}</span>" for p in (main, prices_txt, fut_txt, nxt_hol, fomc_txt) if p]
     st.markdown(
         f"<div style='display:flex;align-items:center;flex-wrap:wrap;gap:6px 0;"
         f"background:rgba({rgb},0.06);border:1px solid rgba({rgb},0.25);border-radius:12px;"
-        f"padding:9px 14px;margin:-6px 0 14px;font-family:DM Mono,monospace;font-size:0.74rem;"
-        f"color:#aeaeb2;'>"
+        f"padding:9px 14px;margin:-6px 0 14px;font-family:IBM Plex Mono,monospace;font-size:0.74rem;"
+        f"color:#b4b0a6;'>"
         f"<span style='display:inline-flex;align-items:center;gap:7px;color:{clr};font-weight:800;"
         f"letter-spacing:1px;margin-right:12px;'>"
         f"<span style='width:8px;height:8px;border-radius:50%;background:{clr};"
         f"box-shadow:0 0 8px {clr};display:inline-block;'></span>{label}</span>"
         + seg.join(parts)
-        + f"<span style='margin-left:auto;color:#636366;'>{now_mx.hour}:{now_mx.minute:02d} CDMX</span>"
+        + f"<span style='margin-left:auto;color:#6b6861;'>{now_mx.hour}:{now_mx.minute:02d} CDMX</span>"
         f"</div>",
         unsafe_allow_html=True,
     )
@@ -10679,7 +10675,7 @@ def tab_market_overview() -> None:
             f"{i*(w/(len(spark)-1)):.1f},{h-(v-lo)/rng*(h-4):.1f}"
             for i, v in enumerate(spark)
         )
-        clr = "#30d158" if chg >= 0 else "#ff453a"
+        clr = "#3fbf8f" if chg >= 0 else "#e2674a"
         fid = f"mf{abs(hash(str(round(spark[0],2))))%9999}"
         last_y = f"{h-(spark[-1]-lo)/rng*(h-4):.1f}"
         return (
@@ -10721,77 +10717,77 @@ def tab_market_overview() -> None:
         # Para sparkline de período usar el cambio del rango, no intraday
         spark_chg = range_chg if range_chg is not None else chg
 
-        clr = "#30d158" if chg >= 0 else "#ff453a"
-        bg  = "rgba(48,209,88,0.04)" if chg >= 0 else "rgba(255,69,58,0.04)"
-        brd = "rgba(48,209,88,0.15)" if chg >= 0 else "rgba(255,69,58,0.15)"
-        pc  = "#30d158" if chg_p >= 0 else "#ff453a"
+        clr = "#3fbf8f" if chg >= 0 else "#e2674a"
+        bg  = "rgba(63,191,143,0.04)" if chg >= 0 else "rgba(226,103,74,0.04)"
+        brd = "rgba(63,191,143,0.15)" if chg >= 0 else "rgba(226,103,74,0.15)"
+        pc  = "#3fbf8f" if chg_p >= 0 else "#e2674a"
         pa  = "▲" if chg_p >= 0 else "▼"
 
         spark_svg = _mkt_spark(spark, spark_chg)
 
         rsi_b = ""
         if rsi is not None:
-            rc = "#ff453a" if rsi>=70 else "#30d158" if rsi<=30 else "#8e8e93"
+            rc = "#e2674a" if rsi>=70 else "#3fbf8f" if rsi<=30 else "#8f8b82"
             rt = f"RSI {rsi:.0f} {'↑ OC' if rsi>=70 else '↓ OS' if rsi<=30 else ''}"
-            rsi_b = (f"<span style='background:rgba(142,142,147,.1);color:{rc};"
+            rsi_b = (f"<span style='background:rgba(143,139,130,.1);color:{rc};"
                      f"border:1px solid {rc}22;border-radius:5px;"
-                     f"padding:1px 7px;font-size:0.65rem;font-family:DM Mono,monospace;"
+                     f"padding:1px 7px;font-size:0.65rem;font-family:IBM Plex Mono,monospace;"
                      f"font-weight:700;'>{rt}</span>")
 
-        sma_t = ("<span style='color:#86efac;font-size:0.65rem;'>↑ SMA20</span>" if sma is True
-                 else "<span style='color:#ff453a;font-size:0.65rem;'>↓ SMA20</span>" if sma is False
+        sma_t = ("<span style='color:#8fd9bb;font-size:0.65rem;'>↑ SMA20</span>" if sma is True
+                 else "<span style='color:#e2674a;font-size:0.65rem;'>↓ SMA20</span>" if sma is False
                  else "")
 
         w1_t = ""
         if chg1w is not None:
-            wc = "#30d158" if chg1w >= 0 else "#ff453a"
+            wc = "#3fbf8f" if chg1w >= 0 else "#e2674a"
             w1_t = (f"<span style='color:{wc};font-size:0.65rem;"
-                    f"font-family:DM Mono,monospace;'>1S: {chg1w:+.1%}</span>")
+                    f"font-family:IBM Plex Mono,monospace;'>1S: {chg1w:+.1%}</span>")
 
         vol_t = ""
         if vr is not None and (vr >= 1.5 or vr <= 0.5):
-            vc = "#ffd60a" if vr >= 1.5 else "#8e8e93"
-            vol_t = (f"<span style='color:{vc};font-size:0.65rem;font-family:DM Mono,monospace;"
-                     f"background:rgba(255,255,255,0.04);border-radius:5px;"
+            vc = "#e3b23c" if vr >= 1.5 else "#8f8b82"
+            vol_t = (f"<span style='color:{vc};font-size:0.65rem;font-family:IBM Plex Mono,monospace;"
+                     f"background:rgba(236,232,223,0.04);border-radius:5px;"
                      f"padding:1px 6px;'>Vol ×{vr:.1f}</span>")
 
         open_r = ""
         if has_o:
-            oc = "#30d158" if chg_o >= 0 else "#ff453a"
+            oc = "#3fbf8f" if chg_o >= 0 else "#e2674a"
             oa = "▲" if chg_o >= 0 else "▼"
-            open_r = (f"<div style='font-size:0.62rem;color:{oc};font-family:DM Mono,monospace;"
+            open_r = (f"<div style='font-size:0.62rem;color:{oc};font-family:IBM Plex Mono,monospace;"
                       f"margin-top:1px;opacity:.8;'>{oa} {abs(chg_o):.2%} "
-                      f"<span style='color:#636366;font-size:.58rem;'>apertura</span></div>")
+                      f"<span style='color:#6b6861;font-size:.58rem;'>apertura</span></div>")
 
         # Cambio de período en esquina superior derecha si hay rango seleccionado
         if range_chg is not None and range_label:
-            rc2 = "#30d158" if range_chg >= 0 else "#ff453a"
+            rc2 = "#3fbf8f" if range_chg >= 0 else "#e2674a"
             ra2 = "▲" if range_chg >= 0 else "▼"
             range_badge = (
-                f'<div style="font-family:DM Mono,monospace;font-size:1.3rem;font-weight:700;'
+                f'<div style="font-family:IBM Plex Mono,monospace;font-size:1.3rem;font-weight:700;'
                 f'color:{rc2};line-height:1;">{ra2} {abs(range_chg):.2%}</div>'
-                f'<div style="font-size:0.6rem;color:#636366;margin-top:1px;">{range_label}</div>'
+                f'<div style="font-size:0.6rem;color:#6b6861;margin-top:1px;">{range_label}</div>'
             )
         else:
             range_badge = (
-                f'<div style="font-family:DM Mono,monospace;font-size:1.3rem;font-weight:700;'
+                f'<div style="font-family:IBM Plex Mono,monospace;font-size:1.3rem;font-weight:700;'
                 f'color:{pc};line-height:1;">{pa} {abs(chg_p):.2%}</div>'
-                f'<div style="font-size:0.6rem;color:#636366;margin-top:1px;">vs cierre anterior</div>'
+                f'<div style="font-size:0.6rem;color:#6b6861;margin-top:1px;">vs cierre anterior</div>'
                 f'{open_r}'
             )
         return (
             f'<div class="mp-card" style="background:{bg};border:1px solid {brd};'
-            f'border-radius:18px;padding:16px 18px 14px;display:flex;flex-direction:column;">'
+            f'border-radius:12px;padding:16px 18px 14px;display:flex;flex-direction:column;">'
             f'<div style="display:flex;justify-content:space-between;align-items:flex-start;">'
             f'<div>'
-            f'<div style="font-family:DM Mono,monospace;font-weight:900;font-size:0.95rem;'
-            f'color:#fff;line-height:1;">{t_label}</div>'
-            f'<div style="font-family:DM Mono,monospace;font-size:1.5rem;font-weight:700;'
-            f'color:#fff;line-height:1.1;margin-top:3px;letter-spacing:-1px;">{price_txt}</div>'
+            f'<div style="font-family:IBM Plex Mono,monospace;font-weight:900;font-size:0.95rem;'
+            f'color:#f2efe8;line-height:1;">{t_label}</div>'
+            f'<div style="font-family:IBM Plex Mono,monospace;font-size:1.5rem;font-weight:700;'
+            f'color:#f2efe8;line-height:1.1;margin-top:3px;letter-spacing:-1px;">{price_txt}</div>'
             f'</div>'
             f'<div style="text-align:right;">{range_badge}</div></div>'
             f'{spark_svg}'
-            f'<div style="height:1px;background:rgba(255,255,255,0.05);margin:4px 0;"></div>'
+            f'<div style="height:1px;background:rgba(236,232,223,0.05);margin:4px 0;"></div>'
             f'<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:4px;">'
             f'{rsi_b}{w1_t}{sma_t}{vol_t}</div></div>'
         )
@@ -10822,12 +10818,12 @@ def tab_market_overview() -> None:
         with _rcol:
             _is_active = (_range_sel == _ropt)
             _btn_style = (
-                "background:#0a84ff;color:#fff;border:none;border-radius:20px;"
-                "padding:4px 14px;font-family:DM Mono,monospace;font-size:0.75rem;"
+                "background:#6f9bd8;color:#f2efe8;border:none;border-radius:20px;"
+                "padding:4px 14px;font-family:IBM Plex Mono,monospace;font-size:0.75rem;"
                 "font-weight:700;cursor:pointer;width:100%;"
             ) if _is_active else (
-                "background:rgba(255,255,255,0.06);color:#8e8e93;border:1px solid rgba(255,255,255,0.1);"
-                "border-radius:20px;padding:4px 14px;font-family:DM Mono,monospace;"
+                "background:rgba(236,232,223,0.06);color:#8f8b82;border:1px solid rgba(236,232,223,0.1);"
+                "border-radius:20px;padding:4px 14px;font-family:IBM Plex Mono,monospace;"
                 "font-size:0.75rem;cursor:pointer;width:100%;"
             )
             if st.button(_ropt, key=f"_mkt_range_{_ropt}",
@@ -10861,7 +10857,7 @@ def tab_market_overview() -> None:
     for gname, gtickers in MARKET_GROUPS.items():
         st.markdown(
             f"<div style='font-size:0.62rem;font-weight:700;letter-spacing:2px;"
-            f"color:#636366;text-transform:uppercase;font-family:DM Mono,monospace;"
+            f"color:#6b6861;text-transform:uppercase;font-family:IBM Plex Mono,monospace;"
             f"margin:14px 0 8px;'>{gname}</div>",
             unsafe_allow_html=True,
         )
@@ -10884,8 +10880,8 @@ def tab_market_overview() -> None:
         section(f"RENDIMIENTO COMPARADO · {_range_sel}")
 
         # Colores por ticker (palette Apple)
-        _COLORS = ["#0a84ff","#30d158","#bf5af2","#ffd60a","#ff453a",
-                   "#ff9f0a","#64d2ff","#ff375f","#30d158","#5e5ce6"]
+        _COLORS = ["#6f9bd8","#3fbf8f","#b59cf0","#e3b23c","#e2674a",
+                   "#e8964a","#7cc4d8","#d9577a","#3fbf8f","#8a86d8"]
 
         # Selector de grupo a mostrar en la gráfica
         _chart_groups = {g: ts for g, ts in MARKET_GROUPS.items()}
@@ -10922,25 +10918,25 @@ def tab_market_overview() -> None:
                 hovertemplate=f"<b>{_ct}</b>: %{{y:+.2f}}%<extra></extra>",
             ))
         # Línea de cero
-        _fig_rng.add_hline(y=0, line_color="rgba(255,255,255,0.15)", line_width=1)
+        _fig_rng.add_hline(y=0, line_color="rgba(236,232,223,0.15)", line_width=1)
         _fig_rng.update_layout(
             **_pl("xaxis", "yaxis"),
             height=340,
-            paper_bgcolor="#000000",
-            plot_bgcolor="#000000",
+            paper_bgcolor="#0c0e0d",
+            plot_bgcolor="#0c0e0d",
             xaxis=dict(
-                gridcolor="rgba(255,255,255,0.05)", showgrid=True,
-                zerolinecolor="rgba(255,255,255,0.08)",
+                gridcolor="rgba(236,232,223,0.05)", showgrid=True,
+                zerolinecolor="rgba(236,232,223,0.08)",
                 tickformat="%b %d" if _range_sel in ("1M",) else "%b '%y",
             ),
             yaxis=dict(
-                gridcolor="rgba(255,255,255,0.05)", showgrid=True,
-                zerolinecolor="rgba(255,255,255,0.08)",
+                gridcolor="rgba(236,232,223,0.05)", showgrid=True,
+                zerolinecolor="rgba(236,232,223,0.08)",
                 ticksuffix="%",
             ),
             legend=dict(
-                bgcolor="rgba(28,28,30,0.85)", bordercolor="rgba(255,255,255,0.08)",
-                borderwidth=1, font=dict(color="#aeaeb2", size=11),
+                bgcolor="rgba(20,23,22,0.85)", bordercolor="rgba(236,232,223,0.08)",
+                borderwidth=1, font=dict(color="#b4b0a6", size=11),
                 orientation="h", y=-0.18,
             ),
         )
@@ -10956,21 +10952,21 @@ def tab_market_overview() -> None:
         # Usar retorno del período si hay rango activo
         if _range_sel != "1D" and _stk in _range_ret:
             _sch = _range_ret[_stk]
-            _sec_sub = f"<span style='color:#48484a;font-size:0.62rem;'> {_range_sel}</span>"
+            _sec_sub = f"<span style='color:#4a4844;font-size:0.62rem;'> {_range_sel}</span>"
         else:
             _sch = (_sp - _spv) / _spv if _spv > 0 else 0.0
             _sec_sub = ""
-        _rgb = "48,209,88" if _sch >= 0 else "255,69,58"
-        _sc  = "#30d158" if _sch >= 0 else "#ff453a"
+        _rgb = "63,191,143" if _sch >= 0 else "226,103,74"
+        _sc  = "#3fbf8f" if _sch >= 0 else "#e2674a"
         _sar = "▲" if _sch >= 0 else "▼"
         with _seccols[_si % 3]:
             st.markdown(
                 f"<div style='background:rgba({_rgb},0.05);border:1px solid rgba({_rgb},0.18);"
                 f"border-radius:10px;padding:10px 14px;margin-bottom:8px;"
                 f"display:flex;justify-content:space-between;align-items:center;'>"
-                f"<span style='font-size:0.8rem;color:#aeaeb2;'>{SECTOR_LABELS[_stk]}"
-                f"<span style='color:#48484a;font-size:0.7rem;'> {_stk}</span></span>"
-                f"<span style='font-family:DM Mono,monospace;font-weight:700;color:{_sc};'>"
+                f"<span style='font-size:0.8rem;color:#b4b0a6;'>{SECTOR_LABELS[_stk]}"
+                f"<span style='color:#4a4844;font-size:0.7rem;'> {_stk}</span></span>"
+                f"<span style='font-family:IBM Plex Mono,monospace;font-weight:700;color:{_sc};'>"
                 f"{_sar} {abs(_sch):.2%}{_sec_sub}</span></div>",
                 unsafe_allow_html=True,
             )
@@ -10986,20 +10982,20 @@ def tab_market_overview() -> None:
             if 0 <= _e["days_away"] <= 60:
                 _cal.append((pd.Timestamp(_e["date"]).date(), "Earnings", _t))
     _cal = sorted(_cal)[:14]
-    _cal_clr = {"Feriado (cerrado)": "#ff453a", "Cierre 13:00 NY": "#ff9f0a",
-                "Fed (FOMC)": "#bf5af2", "Earnings": "#0a84ff"}
+    _cal_clr = {"Feriado (cerrado)": "#e2674a", "Cierre 13:00 NY": "#e8964a",
+                "Fed (FOMC)": "#b59cf0", "Earnings": "#6f9bd8"}
     _cal_rows = "".join(
-        f"<tr style='border-bottom:1px solid rgba(255,255,255,0.04);'>"
-        f"<td style='padding:7px 14px 7px 0;color:#fff;white-space:nowrap;'>{_fmt_dia(d)} {d.year}</td>"
-        f"<td style='padding:7px 14px;white-space:nowrap;'><span style='color:{_cal_clr.get(k, '#aeaeb2')};"
+        f"<tr style='border-bottom:1px solid rgba(236,232,223,0.04);'>"
+        f"<td style='padding:7px 14px 7px 0;color:#f2efe8;white-space:nowrap;'>{_fmt_dia(d)} {d.year}</td>"
+        f"<td style='padding:7px 14px;white-space:nowrap;'><span style='color:{_cal_clr.get(k, '#b4b0a6')};"
         f"font-weight:700;'>{k}</span></td>"
-        f"<td style='padding:7px 0;color:#aeaeb2;'>{n} · en {(d - _today_c).days} d</td></tr>"
+        f"<td style='padding:7px 0;color:#b4b0a6;'>{n} · en {(d - _today_c).days} d</td></tr>"
         for d, k, n in _cal
     )
     st.markdown(
-        f"<div style='overflow-x:auto;'><table style='border-collapse:collapse;font-family:DM Mono,"
+        f"<div style='overflow-x:auto;'><table style='border-collapse:collapse;font-family:IBM Plex Mono,"
         f"monospace;font-size:0.78rem;width:100%;'>{_cal_rows}</table></div>"
-        f"<div style='font-size:0.66rem;color:#636366;margin-top:6px;'>Horarios NYSE: 9:30–16:00 NY "
+        f"<div style='font-size:0.66rem;color:#6b6861;margin-top:6px;'>Horarios NYSE: 9:30–16:00 NY "
         f"(7:30–14:00 CDMX en horario de verano de EE.UU., 8:30–15:00 en invierno). "
         f"Fechas de la Fed según su calendario publicado.</div>",
         unsafe_allow_html=True,
@@ -11047,17 +11043,17 @@ def tab_market_overview() -> None:
             _wpx   = _winf.get("price",      0.0)
             _wpv   = _winf.get("prev_close", 0.0)
             _wchg  = (_wpx - _wpv) / _wpv if _wpv > 0 else 0.0
-            _wclr  = "#30d158" if _wchg >= 0 else "#ff453a"
+            _wclr  = "#3fbf8f" if _wchg >= 0 else "#e2674a"
             _warr  = "▲" if _wchg >= 0 else "▼"
             with _wl_cols[_wi % 4]:
                 st.markdown(
-                    f"<div style='background:#000;border:1px solid rgba(255,255,255,0.08);"
-                    f"border-radius:14px;padding:14px;margin-bottom:8px;'>"
-                    f"<div style='font-family:DM Mono,monospace;font-weight:700;"
-                    f"font-size:0.88rem;color:#fff;margin-bottom:4px;'>{_wt}</div>"
-                    f"<div style='font-family:DM Mono,monospace;font-size:1.3rem;"
-                    f"font-weight:700;color:#fff;'>${_wpx:,.2f}</div>"
-                    f"<div style='font-family:DM Mono,monospace;font-size:0.8rem;"
+                    f"<div style='background:#0c0e0d;border:1px solid rgba(236,232,223,0.08);"
+                    f"border-radius:10px;padding:14px;margin-bottom:8px;'>"
+                    f"<div style='font-family:IBM Plex Mono,monospace;font-weight:700;"
+                    f"font-size:0.88rem;color:#f2efe8;margin-bottom:4px;'>{_wt}</div>"
+                    f"<div style='font-family:IBM Plex Mono,monospace;font-size:1.3rem;"
+                    f"font-weight:700;color:#f2efe8;'>${_wpx:,.2f}</div>"
+                    f"<div style='font-family:IBM Plex Mono,monospace;font-size:0.8rem;"
                     f"color:{_wclr};margin-top:2px;'>{_warr} {abs(_wchg):.2%}</div>"
                     f"</div>",
                     unsafe_allow_html=True,
@@ -11076,9 +11072,9 @@ def tab_market_overview() -> None:
             st.rerun()
     else:
         st.markdown(
-            "<div style='background:rgba(255,255,255,0.02);border:1px solid rgba(255,255,255,0.06);"
-            "border-radius:12px;padding:16px;text-align:center;color:#48484a;"
-            "font-size:0.82rem;font-family:DM Mono,monospace;'>"
+            "<div style='background:rgba(236,232,223,0.02);border:1px solid rgba(236,232,223,0.06);"
+            "border-radius:12px;padding:16px;text-align:center;color:#4a4844;"
+            "font-size:0.82rem;font-family:IBM Plex Mono,monospace;'>"
             "Tu watchlist está vacía. Agrega tickers arriba para monitorearlos.</div>",
             unsafe_allow_html=True,
         )
@@ -11118,8 +11114,27 @@ def _main_body() -> None:
         sections.setdefault(section_name, []).append(
             st.Page(fn, title=title, icon=icon, url_path=path, default=(i == 0)))
     nav = st.navigation(sections, position="sidebar")
+    _render_masthead(nav.title)
     render_market_bar()
     nav.run()
+
+
+_MESES_LARGO = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
+                "septiembre", "octubre", "noviembre", "diciembre"]
+_DIAS_LARGO = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
+
+
+def _render_masthead(title: str) -> None:
+    """Cabecera tipo periódico: sección, título de la página, fecha y portafolio."""
+    group = next((g for g, t, *_ in APP_PAGES if t == title), "")
+    now = _now_mx()
+    pname = st.session_state.get("portfolio_name", "") or "sin guardar"
+    st.markdown(
+        f"<div class='pm-masthead'><div><div class='pm-kicker'>{group}</div>"
+        f"<div class='pm-title'>{title}</div></div>"
+        f"<div class='pm-date'>{_DIAS_LARGO[now.weekday()]} {now.day} de "
+        f"{_MESES_LARGO[now.month - 1]} de {now.year}<br><b>{pname}</b></div></div>",
+        unsafe_allow_html=True)
 
 
 def _page_onboarding() -> None:
@@ -11127,7 +11142,7 @@ def _page_onboarding() -> None:
     st.markdown("<br>", unsafe_allow_html=True)
     st.markdown(
         "<div style='font-size:0.62rem;font-weight:700;letter-spacing:2px;"
-        "color:#636366;text-transform:uppercase;font-family:DM Mono,monospace;"
+        "color:#6b6861;text-transform:uppercase;font-family:IBM Plex Mono,monospace;"
         "margin-bottom:12px;'>EMPEZAR — AÑADE TU PRIMERA POSICIÓN</div>",
         unsafe_allow_html=True)
     tab_editor()
@@ -11135,15 +11150,15 @@ def _page_onboarding() -> None:
 
 # Solo se ejecuta la página abierta (antes st.tabs corría las 9 en cada clic).
 APP_PAGES = [
-    ("Monitor",  "Dashboard",   "📡", tab_dashboard,       "dashboard"),
-    ("Monitor",  "Mercado",     "🌍", tab_market_overview, "mercado"),
-    ("Análisis", "Por Acción",  "🧬", tab_stock_deep_dive, "accion"),
-    ("Análisis", "Performance", "📈", tab_performance,     "performance"),
-    ("Análisis", "Técnico",     "🔍", tab_analytics,       "tecnico"),
-    ("Gestión",  "Portfolio",   "💼", tab_editor,          "portfolio"),
-    ("Gestión",  "Rebalanceo",  "⚖️", tab_rebalance,       "rebalanceo"),
-    ("Gestión",  "Tesis",       "📝", tab_thesis,          "tesis"),
-    ("Gestión",  "Alertas",     "🔔", tab_alerts,          "alertas"),
+    ("Monitor",  "Dashboard",   ":material/space_dashboard:", tab_dashboard,       "dashboard"),
+    ("Monitor",  "Mercado",     ":material/public:", tab_market_overview, "mercado"),
+    ("Análisis", "Por Acción",  ":material/query_stats:", tab_stock_deep_dive, "accion"),
+    ("Análisis", "Performance", ":material/trending_up:", tab_performance,     "performance"),
+    ("Análisis", "Técnico",     ":material/candlestick_chart:", tab_analytics,       "tecnico"),
+    ("Gestión",  "Portfolio",   ":material/work:", tab_editor,          "portfolio"),
+    ("Gestión",  "Rebalanceo",  ":material/balance:", tab_rebalance,       "rebalanceo"),
+    ("Gestión",  "Tesis",       ":material/edit_note:", tab_thesis,          "tesis"),
+    ("Gestión",  "Alertas",     ":material/notifications:", tab_alerts,          "alertas"),
 ]
 
 # Ajustes que se conservan al cambiar de página (Streamlit borra el estado de

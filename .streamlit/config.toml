@@ -1,0 +1,9 @@
+# Tema de la app (solo colores; no cambia ningún comportamiento).
+# Hace que los controles nativos de Streamlit (radios, interruptores, sliders,
+# tablas) usen la misma paleta que el resto del diseño.
+[theme]
+base = "dark"
+primaryColor = "#e3b23c"
+backgroundColor = "#0c0e0d"
+secondaryBackgroundColor = "#171a19"
+textColor = "#f2efe8"
