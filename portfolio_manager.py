@@ -7200,6 +7200,239 @@ def _period_returns(level: pd.Series, as_of: pd.Timestamp | None = None) -> dict
     return out
 
 
+def compute_position_returns(txns: pd.DataFrame, prices_df: pd.DataFrame,
+                             bench: str | None = None) -> tuple[dict, pd.DataFrame]:
+    """
+    Rendimiento de CADA acción mientras estuvo en cartera (abiertas y cerradas).
+
+    Rendimiento ponderado por tiempo de la posición: mientras la tienes, cada día
+    rinde lo que su precio (cierre / cierre anterior); el día que entras cuenta
+    desde tu precio de compra y el día que sales, hasta tu precio de venta.
+    Comprar más o vender una parte a medio camino no altera el porcentaje, y si
+    vendiste todo y recompraste después, los tramos se encadenan.
+
+    Devuelve ({ticker: serie de nivel base 100 en los días con posición}, tabla resumen).
+    """
+    if txns.empty or prices_df.empty:
+        return {}, pd.DataFrame()
+    tx = _sort_txns(txns)
+    days = prices_df.index
+    bench_r = prices_df[bench].pct_change() if bench and bench in prices_df.columns else None
+    curves: dict[str, pd.Series] = {}
+    rows = []
+
+    for t, g in tx.groupby("Ticker", sort=False):
+        if t == CASH_TICKER or t not in prices_df.columns:
+            continue
+        g = g.reset_index(drop=True)
+        px = prices_df[t]
+        ptr, n = 0, len(g)
+        shares = v_prev = p_prev = 0.0
+        bought = sold = divs = 0.0          # contabilidad (a tus precios / costo)
+        level, bench_level = 100.0, 100.0
+        lv: dict = {}
+        first = last = None
+
+        for day in days:
+            p = px.at[day]
+            priced = pd.notna(p) and p > 0
+            buys_v = sells_v = div_v = 0.0   # flujos del día para el rendimiento
+            s0 = shares                      # títulos al empezar el día
+            while ptr < n and g.at[ptr, "Date"] <= day:
+                sh, pr = float(g.at[ptr, "Shares"]), float(g.at[ptr, "Price"])
+                tp = str(g.at[ptr, "Type"]).upper()
+                if tp == "BUY":
+                    shares += sh; buys_v += sh * pr; bought += sh * pr
+                elif tp == "SELL":
+                    s_ = min(sh, shares)
+                    shares -= s_; sells_v += s_ * pr; sold += s_ * pr
+                elif tp == "DIVIDEND":
+                    a = _txn_amount(sh, pr); div_v += a; divs += a
+                elif tp == "ADJUSTMENT":
+                    # Corrección de broker: neutra para el % (se valora al cierre);
+                    # en la contabilidad entra al costo que informaste
+                    delta = sh - shares
+                    mk = float(p) if priced else pr
+                    if delta >= 0:
+                        buys_v += delta * mk; bought += delta * pr
+                    else:
+                        sells_v += -delta * mk; sold += -delta * pr
+                    shares = sh
+                ptr += 1
+            if not priced:
+                continue
+            v = shares * float(p)
+            r = None
+            if s0 > 1e-9 and shares > 1e-9 and p_prev > 0:
+                # Ya la tenía y la sigo teniendo: rinde lo que el precio (+ dividendo)
+                r = float(p) / p_prev - 1.0 + div_v / (s0 * p_prev)
+            elif v_prev + buys_v > 1e-9:
+                # Día de entrada (desde mi precio de compra) o de salida total
+                # (hasta mi precio de venta)
+                r = (v + sells_v + div_v) / (v_prev + buys_v) - 1.0
+            if r is not None:
+                level *= 1.0 + max(r, -0.999)
+                lv[day] = level
+                first = first or day
+                last = day
+                if bench_r is not None and v_prev > 1e-9 and pd.notna(bench_r.at[day]):
+                    bench_level *= 1.0 + float(bench_r.at[day])
+            v_prev, p_prev = v, float(p)
+
+        if not lv:
+            continue
+        curves[t] = pd.Series(lv)
+        is_open = shares > 1e-8
+        gain = v_prev + sold + divs - bought
+        rows.append({
+            "Ticker": t,
+            "Estado": "Abierta" if is_open else "Cerrada",
+            "Desde": first.date(),
+            "Hasta": None if is_open else last.date(),
+            "Días": len(lv),
+            "Invertido": bought,
+            "Valor actual": v_prev,
+            "Ganancia": gain,
+            "Rendimiento": (level / 100.0 - 1.0) * 100,
+            "Sobre invertido": gain / bought * 100 if bought > 0 else float("nan"),
+            "Benchmark": (bench_level / 100.0 - 1.0) * 100 if bench_r is not None else float("nan"),
+        })
+
+    summary = pd.DataFrame(rows)
+    if not summary.empty:
+        summary["Diferencia"] = summary["Rendimiento"] - summary["Benchmark"]
+        summary = summary.sort_values("Rendimiento", ascending=False).reset_index(drop=True)
+    return curves, summary
+
+
+_POS_COLORS = ["#0a84ff", "#30d158", "#ffd60a", "#bf5af2", "#ff9f0a", "#64d2ff", "#ff375f",
+               "#a78bfa", "#4ade80", "#f472b6", "#fb923c", "#38bdf8", "#facc15", "#c084fc",
+               "#ff453a", "#67e8f9"]
+
+
+def _render_position_returns(txns: pd.DataFrame, tickers: list[str], bench: str,
+                             first_txn_date) -> None:
+    """Sección de Performance: rendimiento por acción a lo largo de todo el historial."""
+    if txns.empty or first_txn_date is None:
+        return
+    section("RENDIMIENTO POR ACCIÓN — TODO TU HISTORIAL")
+    px_all = fetch_history(tickers + [bench], str(first_txn_date), str(_today_mx()))
+    curves, summ = compute_position_returns(txns, px_all, bench)
+    if summ.empty:
+        st.caption("Aún no hay historial suficiente para calcular el rendimiento por acción.")
+        return
+    st.caption(
+        "Cuánto rindió cada acción **mientras la tuviste**, desde tu precio de compra hasta hoy "
+        "(o hasta tu precio de venta), incluyendo las que ya vendiste. No depende de cuánto dinero "
+        "pusiste en cada una, así que son comparables entre sí.")
+
+    # ── Resumen ──
+    n_all, n_open = len(summ), int((summ["Estado"] == "Abierta").sum())
+    winners = int((summ["Rendimiento"] > 0).sum())
+    best, worst = summ.iloc[0], summ.iloc[-1]
+    has_bench = summ["Benchmark"].notna().any()
+    beat = int((summ["Diferencia"] > 0).sum()) if has_bench else None
+    k1, k2, k3, k4 = st.columns(4)
+    with k1: kpi_card("Acciones en tu historial", f"{n_all}",
+                      f"{n_open} abiertas · {n_all - n_open} cerradas")
+    with k2: kpi_card("Con ganancia", f"{winners} de {n_all}", f"{winners / n_all:.0%} de aciertos",
+                      accent="#30d158" if winners * 2 >= n_all else "#ff453a")
+    with k3: kpi_card("Mejor", f"{best['Ticker']} {best['Rendimiento']:+.0f}%",
+                      f"peor: {worst['Ticker']} {worst['Rendimiento']:+.0f}%", accent="#30d158")
+    with k4:
+        if beat is not None:
+            kpi_card(f"Le ganaron a {bench}", f"{beat} de {n_all}",
+                     "en los mismos días que las tuviste",
+                     accent="#30d158" if beat * 2 >= n_all else "#ff453a")
+        else:
+            kpi_card(f"Vs {bench}", "—", "sin datos del benchmark")
+
+    # ── Gráfica: una línea por acción ──
+    all_t = summ["Ticker"].tolist()
+    open_t = summ.loc[summ["Estado"] == "Abierta", "Ticker"].tolist()
+    if "perf_pos_sel" not in st.session_state:
+        st.session_state["perf_pos_sel"] = (open_t or all_t)[:12]
+    st.session_state["perf_pos_sel"] = [t for t in st.session_state["perf_pos_sel"] if t in all_t]
+    c_sel, c_btn, c_mode = st.columns([4, 1.2, 1.6], vertical_alignment="bottom")
+    with c_btn:
+        if st.button("Ver todas", key="perf_pos_all", width="stretch",
+                     help="Incluye también las posiciones ya cerradas"):
+            st.session_state["perf_pos_sel"] = all_t
+            st.rerun()
+    with c_sel:
+        sel = st.multiselect("Acciones a graficar", all_t, key="perf_pos_sel",
+                             format_func=lambda t: t if t in open_t else f"{t} (cerrada)")
+    with c_mode:
+        aligned = st.toggle("Alinear desde la compra", key="perf_pos_aligned",
+                            help="Pone a todas a partir del día 0 para comparar su trayectoria "
+                                 "sin importar en qué fecha las compraste.")
+    if sel:
+        fig = go.Figure()
+        for i, t in enumerate(all_t):
+            if t not in sel:
+                continue
+            s = curves[t] - 100.0
+            clr = _POS_COLORS[i % len(_POS_COLORS)]
+            closed = t not in open_t
+            if aligned:
+                x, y = list(range(len(s))), s.values
+            else:
+                # Huecos (NaN) en los días sin posición: la línea se corta si vendiste y recompraste
+                full = s.reindex(px_all.index[(px_all.index >= s.index[0]) & (px_all.index <= s.index[-1])])
+                x, y = full.index, full.values
+            fig.add_trace(go.Scatter(
+                x=x, y=y, name=f"{t} {s.iloc[-1]:+.0f}%", mode="lines", connectgaps=False,
+                line=dict(color=clr, width=1.6 if closed else 2.2, dash="dot" if closed else "solid"),
+                hovertemplate=f"<b>{t}</b> %{{y:+.1f}}%<extra></extra>"))
+        fig.add_hline(y=0, line_width=1, line_color="rgba(255,255,255,0.25)")
+        _lay = dict(PLOTLY_LAYOUT)
+        _lay.update({"height": 420, "hovermode": "x unified" if not aligned else "closest",
+                     "yaxis_title": "Rendimiento desde tu compra (%)",
+                     "xaxis_title": "Días de mercado en cartera" if aligned else None})
+        fig.update_layout(**_lay)
+        fig.update_yaxes(ticksuffix="%")
+        st.plotly_chart(fig, width="stretch", config=PLOTLY_CONFIG)
+        st.caption("Línea punteada = posición ya cerrada. El número junto al ticker es su "
+                   "rendimiento total.")
+
+    # ── Tabla ──
+    show = summ.copy()
+    show["Desde"] = show["Desde"].astype(str)
+    show["Hasta"] = show["Hasta"].apply(lambda d: "hoy" if d is None or pd.isna(d) else str(d))
+    st.dataframe(
+        show[["Ticker", "Estado", "Desde", "Hasta", "Días", "Rendimiento", "Benchmark",
+              "Diferencia", "Ganancia", "Invertido", "Sobre invertido"]],
+        column_config={
+            "Ticker": st.column_config.TextColumn("Ticker", width="small"),
+            "Estado": st.column_config.TextColumn("Estado", width="small"),
+            "Días": st.column_config.NumberColumn("Días", format="%d", width="small",
+                                                  help="Días de mercado con la posición abierta"),
+            "Rendimiento": st.column_config.NumberColumn(
+                "Rendimiento", format="%+.1f%%",
+                help="Lo que rindió la acción mientras la tuviste (ponderado por tiempo)"),
+            "Benchmark": st.column_config.NumberColumn(
+                f"{bench} mismos días", format="%+.1f%%",
+                help=f"Lo que hizo {bench} exactamente en los días que tuviste la acción"),
+            "Diferencia": st.column_config.NumberColumn(
+                "Vs benchmark", format="%+.1f pts",
+                help="Positivo = la acción le ganó al índice mientras la tuviste"),
+            "Ganancia": st.column_config.NumberColumn(
+                "Ganancia total", format="$%+.2f",
+                help="Realizada + no realizada + dividendos"),
+            "Invertido": st.column_config.NumberColumn(
+                "Total comprado", format="$%.2f", help="Suma de todas tus compras de esa acción"),
+            "Sobre invertido": st.column_config.NumberColumn(
+                "Ganancia / comprado", format="%+.1f%%",
+                help="Ganancia total entre todo lo que compraste. Difiere del rendimiento "
+                     "cuando compraste o vendiste en varias fechas."),
+        },
+        hide_index=True, width="stretch",
+    )
+    missing = [t for t in tickers if t not in px_all.columns and t != CASH_TICKER]
+    if missing:
+        st.caption(f"⚠️ Sin precios para **{', '.join(missing)}**: no aparecen en esta sección.")
+
+
 def _render_history_error(start_dt, end_dt, tickers: list[str]) -> None:
     """Explica por qué no hay históricos y ofrece reintentar (antes: un mensaje genérico)."""
     reason = _HIST_STATUS.get("error", "")
@@ -7310,10 +7543,10 @@ def tab_performance() -> None:
         if _use_custom:
             st.session_state["perf_use_custom"] = False
 
-    currency = st.segmented_control(
-        "Moneda de los rendimientos:", ["USD", "MXN"], default="USD", key="perf_ccy",
+    currency = st.radio(
+        "Moneda de los rendimientos:", ["USD", "MXN"], key="perf_ccy", horizontal=True,
         help="MXN = lo que ganaste medido en pesos: incluye la variación del tipo de cambio.",
-    ) or "USD"
+    )
 
     extra_benches = [t.strip().upper() for t in
                      st.session_state.get("extra_bench_input", "").split(",") if t.strip()]
@@ -7719,6 +7952,9 @@ def tab_performance() -> None:
         st.plotly_chart(fig_rb, width="stretch", config=PLOTLY_CONFIG)
         st.caption(f"Cómo ha cambiado tu exposición a {bench}. Beta arriba de 1 (línea punteada): "
                    "en ese tramo el portafolio amplificaba los movimientos del índice.")
+
+    # ── Rendimiento de cada acción en todo el historial ───────
+    _render_position_returns(txns, tickers, bench, first_txn_date)
 
     # ── Posiciones: beta, riesgo y aporte ─────────────────────
     section("POSICIONES — BETA, RIESGO Y APORTE")
