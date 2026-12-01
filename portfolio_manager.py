@@ -1392,12 +1392,20 @@ def _closes_from_download(raw, tickers: list[str]) -> pd.DataFrame:
     return df.dropna(how="all", axis=1).dropna(how="all")
 
 
+def _yf_errors_dict() -> dict | None:
+    """Diccionario interno donde yfinance anota los errores (no lanza excepción).
+    En yfinance ≥1.x `yf.shared` ya no es atributo del paquete: se importa el submódulo."""
+    try:
+        import yfinance.shared as _sh
+        e = getattr(_sh, "_ERRORS", None)
+        return e if isinstance(e, dict) else None
+    except Exception:
+        return None
+
+
 def _yf_error_summary() -> str:
     """Mensaje de error que yfinance guarda internamente (no lanza excepción)."""
-    try:
-        errs = dict(getattr(yf.shared, "_ERRORS", {}) or {})
-    except Exception:
-        errs = {}
+    errs = dict(_yf_errors_dict() or {})
     if not errs:
         return ""
     msgs = list(dict.fromkeys(str(m)[:160] for m in errs.values()))
@@ -2182,12 +2190,12 @@ class _SplitsUnavailable(Exception):
 def _yf_splits_raw(ticker: str) -> list | None:
     """[(date, factor)] de yfinance; [] si no tiene splits; None si la descarga falló.
     Sin llamadas a streamlit: se ejecuta en hilos."""
-    errs = getattr(yf.shared, "_ERRORS", None)
+    errs = _yf_errors_dict()
     try:
-        if isinstance(errs, dict):
+        if errs is not None:
             errs.pop(ticker, None)
         s = yf.Ticker(ticker).splits
-        if isinstance(errs, dict) and ticker in errs:
+        if errs is not None and ticker in errs:
             return None
     except Exception:
         return None
