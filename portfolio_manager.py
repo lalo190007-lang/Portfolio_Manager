@@ -1535,6 +1535,7 @@ def save_portfolio(name: str, transactions: list[dict], target_weights: dict, be
         "perf_custom_start": st.session_state.get("perf_custom_start"),
         "perf_use_custom":   st.session_state.get("perf_use_custom", False),
         "watchlist":         st.session_state.get("watchlist", []),
+        "manual_splits":     st.session_state.get("manual_splits", []),
     }
     # 1. Guardar localmente (siempre)
     with open(_portfolio_path(name), "w", encoding="utf-8") as f:
@@ -1602,7 +1603,8 @@ def delete_portfolio(name: str) -> None:
 _LAST_PF_FILE   = os.path.join(PORTFOLIO_DIR, ".last_portfolio")
 _GIST_LAST_FILE = "last_portfolio.txt"
 _PERSISTED_KEYS = ("transactions", "target_weights", "benchmark", "thesis", "alerts",
-                   "extra_benchmarks", "perf_custom_start", "perf_use_custom", "watchlist")
+                   "extra_benchmarks", "perf_custom_start", "perf_use_custom", "watchlist",
+                   "manual_splits")
 
 
 def _persisted_state() -> dict:
@@ -1637,6 +1639,7 @@ def apply_portfolio_data(data: dict, name: str) -> None:
     st.session_state["perf_custom_start"]= data.get("perf_custom_start")
     st.session_state["perf_use_custom"]  = data.get("perf_use_custom", False)
     st.session_state["watchlist"]        = data.get("watchlist", [])
+    st.session_state["manual_splits"]    = data.get("manual_splits", [])
     # Recién cargado = ya guardado: no re-escribir hasta que cambie algo
     st.session_state["_last_saved_fp"]   = _txns_fingerprint(_persisted_state())
     _remember_last_portfolio(st.session_state["portfolio_name"])
@@ -2097,6 +2100,8 @@ def init_state() -> None:
         "perf_custom_start": None,
         "perf_use_custom":   False,
         "watchlist":         [],
+        # splits manuales (respaldo de yfinance): [{Ticker, Date, Factor}]
+        "manual_splits":     [],
     }
     for k, v in defaults.items():
         if k not in st.session_state:
@@ -2154,6 +2159,186 @@ def transactions_df() -> pd.DataFrame:
     df["Type"]   = df["Type"].astype(str).str.upper()
     df["Notes"]  = df["Notes"].fillna("").astype(str)
     return df[df["Ticker"] != ""].reset_index(drop=True)
+
+
+# ─────────────────────────────────────────────────────────────
+# STOCK SPLITS — se ajustan AL CALCULAR; el log guardado nunca se modifica
+# ─────────────────────────────────────────────────────────────
+# Factor = títulos nuevos por cada título viejo (yfinance): 8.0 = split 8:1,
+# 0.1 = split inverso 1:10. Una transacción ANTERIOR a la fecha del split
+# (ex-date) se convierte a unidades post-split: títulos × factor, precio ÷ factor.
+# El monto (títulos × precio) no cambia, así que costo promedio, P&L y flujos
+# de efectivo quedan idénticos; solo cambian las unidades. Una transacción de
+# la fecha del split en adelante ya está en unidades post-split y no se toca.
+_SPLIT_TYPES    = ("BUY", "SELL", "ADJUSTMENT")
+_SPLIT_DUP_DAYS = 5          # mismo factor a ≤5 días entre yfinance y manual = duplicado
+_SPLIT_TTL      = 24 * 3600
+
+
+class _SplitsUnavailable(Exception):
+    """Ningún ticker devolvió datos de splits: no se cachea (pudo ser un bloqueo temporal)."""
+
+
+def _yf_splits_raw(ticker: str) -> list | None:
+    """[(date, factor)] de yfinance; [] si no tiene splits; None si la descarga falló.
+    Sin llamadas a streamlit: se ejecuta en hilos."""
+    errs = getattr(yf.shared, "_ERRORS", None)
+    try:
+        if isinstance(errs, dict):
+            errs.pop(ticker, None)
+        s = yf.Ticker(ticker).splits
+        if isinstance(errs, dict) and ticker in errs:
+            return None
+    except Exception:
+        return None
+    out = []
+    try:
+        for idx, val in (s.items() if s is not None else []):
+            f = float(val)
+            if not np.isfinite(f) or f <= 0 or abs(f - 1.0) < 1e-12:
+                continue
+            out.append((pd.Timestamp(idx).date(), f))   # fecha local de la bolsa = ex-date
+    except Exception:
+        return None
+    return out
+
+
+@st.cache_data(ttl=_SPLIT_TTL, show_spinner=False)
+def _fetch_splits_batch(tickers: tuple) -> dict:
+    """{ticker: [(date, factor)] | None}, en paralelo y cacheado 24 h."""
+    from concurrent.futures import ThreadPoolExecutor
+    res: dict = {}
+    if tickers:
+        with ThreadPoolExecutor(max_workers=min(8, len(tickers))) as ex:
+            for t, r in zip(tickers, ex.map(_yf_splits_raw, tickers)):
+                res[t] = r
+        if all(v is None for v in res.values()):
+            raise _SplitsUnavailable("yfinance no devolvió splits para ningún ticker")
+    return res
+
+
+def _merge_splits(auto: list, manual: list) -> list:
+    """Une los splits de yfinance con los manuales SIN duplicar.
+    · misma fecha → gana el manual (es una corrección deliberada; factor 1 lo desactiva)
+    · otra fecha ≤5 días pero mismo factor → es el mismo split: se queda el de yfinance
+    Devuelve [(date, factor, fuente)] ordenado por fecha, sin los factor = 1."""
+    merged = {d: (f, "yfinance") for d, f in auto}
+    for d, f in manual:
+        if d in merged:
+            merged[d] = (f, "manual")
+        elif any(src == "yfinance" and abs((k - d).days) <= _SPLIT_DUP_DAYS
+                 and abs(v / f - 1.0) < 1e-6 for k, (v, src) in merged.items()):
+            continue
+        else:
+            merged[d] = (f, "manual")
+    return sorted((d, f, src) for d, (f, src) in merged.items() if abs(f - 1.0) > 1e-12)
+
+
+def _manual_splits_by_ticker() -> dict:
+    out: dict = {}
+    for r in st.session_state.get("manual_splits") or []:
+        try:
+            t = str(r.get("Ticker", "")).strip().upper()
+            d = pd.to_datetime(r.get("Date"), errors="coerce")
+            f = float(r.get("Factor"))
+            if t and pd.notna(d) and np.isfinite(f) and f > 0:
+                out.setdefault(t, []).append((d.date(), f))
+        except Exception:
+            continue
+    return out
+
+
+def get_splits(tickers) -> dict:
+    """{ticker: [(date, factor, fuente)]} combinando yfinance (caché 24 h) y la tabla manual.
+    Nunca lanza: si yfinance falla se usa solo lo manual y se anota en _splits_unavailable."""
+    import time
+    tks = tuple(sorted({str(t).strip().upper() for t in tickers
+                        if str(t).strip() and str(t).strip().upper() != CASH_TICKER}))
+    manual = _manual_splits_by_ticker()
+    auto: dict = {}
+    if tks:
+        ss = st.session_state
+        if time.time() - ss.get("_splits_fail_ts", 0.0) < 300:      # enfriamiento tras un fallo total
+            auto = dict(ss.get("_splits_last_good", {}))
+        else:
+            try:
+                auto = _fetch_splits_batch(tks)
+                ss["_splits_last_good"] = auto
+            except Exception:
+                ss["_splits_fail_ts"] = time.time()
+                auto = dict(ss.get("_splits_last_good", {}))
+        st.session_state["_splits_unavailable"] = [t for t in tks if auto.get(t) is None]
+    out = {}
+    for t in set(tks) | set(manual):
+        lst = _merge_splits(auto.get(t) or [], manual.get(t, []))
+        if lst:
+            out[t] = lst
+    return out
+
+
+def apply_split_adjustments(txns: pd.DataFrame, splits: dict) -> pd.DataFrame:
+    """Copia de `txns` en unidades post-split. Idempotente: un DataFrame ya ajustado
+    (marca attrs['split_adjusted']) se devuelve tal cual, así nunca se aplica dos veces."""
+    if txns.attrs.get("split_adjusted"):
+        return txns
+    df = txns.copy()
+    info: list = []
+    if not df.empty and splits:
+        dates = pd.to_datetime(df["Date"], errors="coerce").fillna(pd.Timestamp(_today_mx())).dt.normalize()
+        factor = pd.Series(1.0, index=df.index)
+        for t, lst in splits.items():
+            m = (df["Ticker"] == t) & df["Type"].isin(_SPLIT_TYPES)
+            if not m.any():
+                continue
+            for d, f, src in lst:
+                hit = m & (dates < pd.Timestamp(d))
+                n = int(hit.sum())
+                if n:
+                    factor[hit] *= f
+                    info.append({"Ticker": t, "Date": d, "Factor": f, "Source": src, "Txns": n})
+        chg = factor != 1.0
+        if chg.any():
+            df.loc[chg, "Shares"] = df.loc[chg, "Shares"] * factor[chg]
+            df.loc[chg, "Price"]  = df.loc[chg, "Price"] / factor[chg]
+    df.attrs["split_adjusted"] = True
+    df.attrs["split_info"] = sorted(info, key=lambda r: r["Date"], reverse=True)
+    return df
+
+
+def adjusted_transactions_df() -> pd.DataFrame:
+    """Log de transacciones en unidades post-split. Úsalo para TODO cálculo (posiciones,
+    costo promedio, P&L, TWR…); `transactions_df()` queda para mostrar/editar el log tal cual se guardó."""
+    raw = transactions_df()
+    if raw.empty:
+        return raw
+    tks = raw.loc[raw["Type"].isin(_SPLIT_TYPES), "Ticker"].unique().tolist()
+    return apply_split_adjustments(raw, get_splits(tks))
+
+
+def _split_label(f: float) -> str:
+    return f"{f:g}:1" if f >= 1 else f"1:{1.0 / f:g} (inverso)"
+
+
+def _render_split_notice(days: int = 90) -> None:
+    """Aviso cuando un split reciente cambió las unidades de transacciones anteriores."""
+    try:
+        info = adjusted_transactions_df().attrs.get("split_info", [])
+    except Exception:
+        return
+    cutoff = _today_mx() - timedelta(days=days)
+    for r in info:
+        if r["Date"] < cutoff:
+            continue
+        f = r["Factor"]
+        price_txt = f"precio ÷{f:g}" if f >= 1 else f"precio ×{1.0 / f:g}"
+        st.info(
+            f"✂️ **{r['Ticker']}** hizo un split {_split_label(f)} el {r['Date']:%d/%m/%Y} "
+            f"({'manual' if r['Source'] == 'manual' else 'detectado en yfinance'}). "
+            f"Ajusté {r['Txns']} "
+            f"{'transacciones anteriores' if r['Txns'] != 1 else 'transacción anterior'} "
+            f"(títulos ×{f:g}, {price_txt}) solo al calcular: "
+            f"tu log guardado no cambió y el costo total y el P&L realizado quedan igual. "
+            f"Detalle y tabla manual en Portfolio → ✂️ Splits.")
 
 
 def compute_positions(txns: pd.DataFrame) -> pd.DataFrame:
@@ -2368,15 +2553,19 @@ def holdings_df() -> pd.DataFrame:
     Evita recalcular en cada re-render de Streamlit.
     """
     txns = st.session_state.get("transactions", [])
-    # La clave cubre TODAS las transacciones: editar una intermedia también recalcula
-    cache_key = "_hdf_cache_" + _txns_fingerprint(txns)
+    adj  = adjusted_transactions_df()
+    # La clave cubre TODAS las transacciones y los splits aplicados: editar una
+    # intermedia, o detectar/agregar un split, también recalcula
+    cache_key = "_hdf_cache_" + _txns_fingerprint(
+        [txns, [(r["Ticker"], str(r["Date"]), r["Factor"], r["Txns"])
+                for r in adj.attrs.get("split_info", [])]])
 
     if cache_key not in st.session_state:
         # Invalidate any old cache entry
         for k in list(st.session_state.keys()):
             if k.startswith("_hdf_cache_"):
                 del st.session_state[k]
-        st.session_state[cache_key] = compute_positions(transactions_df())
+        st.session_state[cache_key] = compute_positions(adj)
 
     return st.session_state[cache_key]
 
@@ -2592,6 +2781,7 @@ def tab_dashboard() -> None:
             pulse_shared = {}
     triggered = check_alerts(hdf, prices, pulse_shared)
     render_alerts_banner(triggered)
+    _render_split_notice()
 
     # ── Calcular posiciones ────────────────────────────────────
     rows = []
@@ -2629,7 +2819,7 @@ def tab_dashboard() -> None:
     df_live["Drift"]  = df_live["Peso"] - df_live["Target"]
 
     # ── P&L realizado (posiciones cerradas o ventas parciales) ──
-    _pnl_data     = compute_realized_pnl(transactions_df())
+    _pnl_data     = compute_realized_pnl(adjusted_transactions_df())
     _realized_map = _pnl_data["by_ticker"]
     total_realized_pnl = _pnl_data["total_realized"]
 
@@ -2779,7 +2969,7 @@ def tab_dashboard() -> None:
     ])
 
     _dc = gc(daily_usd); _tc = gc(total_pnl); _ac = gc(alpha_today)
-    _cash = compute_cash_balance(transactions_df())
+    _cash = compute_cash_balance(adjusted_transactions_df())
     _cash_html = (f"&ensp;·&ensp;<span style='color:#6f9bd8;'>Efectivo ${_cash:,.2f}</span>"
                   if _cash is not None else "")
 
@@ -2831,7 +3021,7 @@ def tab_dashboard() -> None:
     # SECCIÓN 2: GRÁFICA RENDIMIENTO + DONUT
     # Usa transacciones reales para construir el historial correcto
     # ═══════════════════════════════════════════════════════════
-    _dash_txns = transactions_df()
+    _dash_txns = adjusted_transactions_df()
     _end_dash  = _today_dt()
 
     # Ventana: desde primera transacción o 120 días, lo que sea más largo
@@ -3871,7 +4061,77 @@ def _logo_url(ticker: str) -> str:
     return f"https://assets.parqet.com/logos/symbol/{ticker.upper()}"
 
 
+def _render_splits_panel() -> None:
+    section("SPLITS DE ACCIONES")
+    st.caption(
+        "La app detecta los splits con yfinance y convierte tus transacciones anteriores a "
+        "unidades post-split **solo al calcular**: tu log guardado no se modifica. "
+        "Si yfinance no trae un split (o lo trae mal), agrégalo abajo; se combina con lo "
+        "detectado sin duplicarse.")
+    raw = transactions_df()
+    if raw.empty:
+        st.info("Agrega transacciones primero.")
+        return
+    adj = adjusted_transactions_df()
+    info = adj.attrs.get("split_info", [])
+    if info:
+        st.dataframe(
+            pd.DataFrame([{
+                "Ticker": r["Ticker"], "Fecha": r["Date"].strftime("%Y-%m-%d"),
+                "Split": _split_label(r["Factor"]), "Fuente": r["Source"],
+                "Transacciones ajustadas": r["Txns"],
+            } for r in info]),
+            hide_index=True, width="stretch")
+    else:
+        st.success("Ningún split afecta tus transacciones: no se ajustó nada.")
+    missing = st.session_state.get("_splits_unavailable") or []
+    if missing:
+        st.warning("Sin datos de splits de yfinance para: " + ", ".join(missing)
+                   + ". Si alguno tuvo un split, agrégalo en la tabla manual.")
+
+    section("TABLA MANUAL (RESPALDO)")
+    st.caption(
+        "Factor = títulos nuevos por cada título viejo: **8** para un split 8:1, **0.1** para un "
+        "split inverso 1:10. Si yfinance ya trae ese split en la misma fecha, el manual lo "
+        "corrige; con factor **1** se desactiva ese split detectado (p. ej. si ya editaste a mano "
+        "esas transacciones a unidades post-split).")
+    cur = st.session_state.get("manual_splits") or []
+    base = pd.DataFrame(cur if cur else [], columns=["Ticker", "Date", "Factor"])
+    base["Date"] = pd.to_datetime(base["Date"], errors="coerce")
+    ed = st.data_editor(
+        base, num_rows="dynamic", width="stretch", key="manual_splits_editor",
+        column_config={
+            "Ticker": st.column_config.TextColumn("Ticker", width="small"),
+            "Date":   st.column_config.DateColumn("Fecha del split"),
+            "Factor": st.column_config.NumberColumn("Factor", min_value=0.0001, format="%.4f"),
+        })
+    if st.button("💾 Guardar splits manuales", key="save_manual_splits", width="stretch"):
+        rows, bad = [], 0
+        for _, r in ed.iterrows():
+            t = str(r.get("Ticker") or "").strip().upper()
+            if not t and pd.isna(r.get("Date")) and pd.isna(r.get("Factor")):
+                continue
+            try:
+                f = float(r.get("Factor"))
+                ok = bool(t) and pd.notna(r.get("Date")) and np.isfinite(f) and f > 0
+            except Exception:
+                ok = False
+            if ok:
+                rows.append({"Ticker": t, "Date": pd.Timestamp(r["Date"]).strftime("%Y-%m-%d"),
+                             "Factor": f})
+            else:
+                bad += 1
+        st.session_state["manual_splits"] = rows
+        st.session_state.pop("manual_splits_editor", None)
+        st.session_state["_flash"] = ("✅ Splits manuales guardados"
+                                      + (f" ({bad} fila{'s' if bad != 1 else ''} incompleta"
+                                         f"{'s' if bad != 1 else ''} omitida{'s' if bad != 1 else ''})."
+                                         if bad else "."))
+        st.rerun()
+
+
 def tab_editor() -> None:
+    _render_split_notice()
     # ── Layout: panel izquierdo (archivos + nueva txn) | derecho (log + pesos) ──
     col_left, col_right = st.columns([1, 2], gap="large")
 
@@ -4199,9 +4459,9 @@ def tab_editor() -> None:
 
     # ── Panel derecho ─────────────────────────────────────────
     with col_right:
-        sub_tab_txn, sub_tab_pos, sub_tab_sync, sub_tab_tw = st.tabs(
+        sub_tab_txn, sub_tab_pos, sub_tab_sync, sub_tab_tw, sub_tab_split = st.tabs(
             ["📋 Log de Transacciones", "📊 Posiciones Actuales",
-             "🔄 Sincronizar con Broker", "🎯 Pesos Objetivo"]
+             "🔄 Sincronizar con Broker", "🎯 Pesos Objetivo", "✂️ Splits"]
         )
 
         # ── Sub-tab: Log de transacciones ─────────────────────
@@ -4279,7 +4539,7 @@ def tab_editor() -> None:
             else:
                 st.caption("Calculado automáticamente desde el log (costo promedio ponderado)")
                 prices_pos   = fetch_live_prices(hdf["Ticker"].tolist())
-                _pnl_pos     = compute_realized_pnl(transactions_df())
+                _pnl_pos     = compute_realized_pnl(adjusted_transactions_df())
                 _real_map_pos = _pnl_pos["by_ticker"]
                 nav_pos = 0.0
                 pos_rows = []
@@ -4549,6 +4809,10 @@ def tab_editor() -> None:
                     st.success("Pesos objetivo guardados.")
             else:
                 st.info("Agrega transacciones primero para configurar los pesos objetivo.")
+
+        # ── Sub-tab: Splits ────────────────────────────────────
+        with sub_tab_split:
+            _render_splits_panel()
 
 
 # ─────────────────────────────────────────────────────────────
@@ -7463,7 +7727,7 @@ def tab_performance() -> None:
     # no solo los actuales. Si una acción fue vendida completamente,
     # sus precios históricos siguen siendo necesarios para calcular
     # el NAV de los períodos en que estuvo en el portafolio.
-    _txns_for_tickers = transactions_df()
+    _txns_for_tickers = adjusted_transactions_df()
     _all_txn_tickers = (
         _txns_for_tickers["Ticker"].unique().tolist()
         if not _txns_for_tickers.empty else []
@@ -7471,7 +7735,7 @@ def tab_performance() -> None:
     tickers = list(dict.fromkeys(_all_txn_tickers + hdf["Ticker"].unique().tolist()))
 
     # ── Fecha de inicio: primera transacción o fallback a 1 año ──
-    txns = transactions_df()
+    txns = adjusted_transactions_df()
     first_txn_date: date | None = None
     if not txns.empty:
         try:
