@@ -277,24 +277,33 @@ def cluster_order(corr: pd.DataFrame) -> list:
         return cols
 
 
+MIN_OBS = 60      # días mínimos de historial para que un activo cuente en las métricas de riesgo
+
+
 def portfolio_risk(weights: dict, returns_df: pd.DataFrame, bench_r: pd.Series | None = None,
                    rf: float = 0.0) -> dict:
     """
     Riesgo histórico de ESTOS pesos aplicados a los rendimientos diarios pasados (pesos constantes).
     Los activos sin historial se omiten y el resto se re-normaliza (`covered` dice cuánto peso cubrió).
     """
-    cols = [t for t, w in weights.items() if w > 0 and t in returns_df.columns]
+    pos = [t for t, w in weights.items() if w > 0]
     empty = {"vol": np.nan, "ret": np.nan, "sharpe": np.nan, "beta": np.nan, "var95": np.nan,
              "maxdd": np.nan, "avg_corr": np.nan, "div_ratio": np.nan, "covered": 0.0, "n_obs": 0,
-             "series": pd.Series(dtype=float)}
+             "excluded": list(pos), "series": pd.Series(dtype=float)}
+    # Un activo reciente (IPO, historial corto) acortaría la ventana de TODOS al exigir fechas en común:
+    # se deja fuera (y se avisa) en vez de anular todas las métricas.
+    have = [t for t in pos if t in returns_df.columns]
+    cnt = returns_df[have].notna().sum() if have else pd.Series(dtype=int)
+    cols = [t for t in have if cnt[t] >= MIN_OBS]
+    excluded = [t for t in pos if t not in cols]
     if not cols:
         return empty
     w = np.array([weights[t] for t in cols], dtype=float)
-    covered = float(w.sum() / sum(v for v in weights.values() if v > 0))
+    covered = float(w.sum() / sum(weights[t] for t in pos))
     w = w / w.sum()
     R = returns_df[cols].dropna(how="any")
     if len(R) < 30:
-        return {**empty, "covered": covered, "n_obs": len(R)}
+        return {**empty, "covered": covered, "n_obs": len(R), "excluded": excluded}
     pr = pd.Series(R.values @ w, index=R.index)
     vol = float(pr.std() * np.sqrt(TRADING_DAYS))
     ann = float((1 + pr).prod() ** (TRADING_DAYS / len(pr)) - 1)
@@ -317,7 +326,7 @@ def portfolio_risk(weights: dict, returns_df: pd.DataFrame, bench_r: pd.Series |
         avg_corr = float((W * C).sum() / W.sum()) if W.sum() > 0 else np.nan
     return {"vol": vol, "ret": ann, "sharpe": (ann - rf) / vol if vol > 0 else np.nan, "beta": beta,
             "var95": var95, "maxdd": maxdd, "avg_corr": avg_corr, "div_ratio": div_ratio,
-            "covered": covered, "n_obs": len(R), "series": cum}
+            "covered": covered, "n_obs": len(R), "excluded": excluded, "series": cum}
 
 
 # ─────────────────────────────────────────────────────────────

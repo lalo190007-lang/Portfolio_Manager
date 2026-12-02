@@ -532,16 +532,17 @@ def fetch_events_data(tickers: tuple) -> dict:
 
 
 class _ProfilesUnavailable(Exception):
-    """Ningún ticker devolvió perfil: no se cachea (pudo ser un bloqueo temporal)."""
+    """Menos de la mitad de los tickers devolvió perfil: no se cachea (pudo ser un bloqueo temporal)."""
 
 
 def _yf_profile_raw(ticker: str) -> dict | None:
-    """Perfil de un activo (sin llamadas a streamlit: corre en hilos). None si falló."""
+    """Perfil de un activo (sin llamadas a streamlit: corre en hilos). None si Yahoo no dio datos
+    útiles (con límite de peticiones a veces devuelve un `info` casi vacío: eso cuenta como fallo)."""
     try:
         info = yf.Ticker(ticker).info or {}
     except Exception:
         return None
-    if not info:
+    if not (info.get("quoteType") or info.get("sector")):
         return None
     return {"name": info.get("shortName") or info.get("longName") or ticker,
             "sector": info.get("sector"), "industry": info.get("industry"),
@@ -549,28 +550,90 @@ def _yf_profile_raw(ticker: str) -> dict | None:
             "category": info.get("category")}
 
 
+# Respaldos que NO dependen de Yahoo (desde servidores como Streamlit Cloud, Yahoo suele bloquear `info`)
+_GICS_TO_YAHOO = {
+    "Information Technology": "Technology", "Health Care": "Healthcare", "Financials": "Financial Services",
+    "Consumer Discretionary": "Consumer Cyclical", "Consumer Staples": "Consumer Defensive",
+    "Materials": "Basic Materials",
+}
+_KNOWN_FUNDS = {   # ETF conocidos → categoría
+    "SPY": "Large Blend", "VOO": "Large Blend", "IVV": "Large Blend", "VTI": "Total Market",
+    "QQQ": "Large Growth", "SCHG": "Large Growth", "VUG": "Large Growth", "IWM": "Small Blend",
+    "DIA": "Large Value", "SCHD": "Dividendos", "VYM": "Dividendos", "TLT": "Bonos largos",
+    "GLD": "Oro", "IAU": "Oro", "SGOL": "Oro", "PHYS": "Oro", "SLV": "Plata", "PSLV": "Plata",
+    "USO": "Petróleo", "XLK": "Sector tecnología", "XLF": "Sector financiero", "XLV": "Sector salud",
+    "XLE": "Sector energía", "XLY": "Sector consumo", "XLI": "Sector industrial", "XLU": "Sector servicios",
+    "VXX": "Volatilidad", "BTC-USD": "Cripto", "ETH-USD": "Cripto", "SOL-USD": "Cripto",
+}
+
+
+@st.cache_data(ttl=86400, show_spinner=False)
+def fetch_sp500_sectors() -> dict:
+    """{ticker: sector (nombre estilo Yahoo)} de la tabla del S&P 500 en Wikipedia (la misma fuente
+    del universo de la app). Se lanza si falla, así no se cachea el fallo."""
+    resp = requests.get("https://en.wikipedia.org/wiki/List_of_S%26P_500_companies",
+                        headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}, timeout=10)
+    resp.raise_for_status()
+    df = pd.read_html(StringIO(resp.text))[0]
+    return {str(r["Symbol"]).replace(".", "-"): _GICS_TO_YAHOO.get(r["GICS Sector"], r["GICS Sector"])
+            for _, r in df.iterrows()}
+
+
 @st.cache_data(ttl=86400, show_spinner=False)
 def fetch_profiles(tickers: tuple) -> dict:
-    """{ticker: {name, sector, industry, country, type, category} | None}. Caché de 24 h:
-    el sector de una empresa casi nunca cambia. Si TODOS fallan se lanza (no se cachea)."""
+    """{ticker: {name, sector, industry, country, type, category} | None} desde Yahoo. Caché de 24 h.
+    Si menos de la mitad responde se lanza (no se cachea: suele ser un bloqueo temporal)."""
     from concurrent.futures import ThreadPoolExecutor
     res: dict = {}
     if tickers:
         with ThreadPoolExecutor(max_workers=min(8, len(tickers))) as ex:
             for t, r in zip(tickers, ex.map(_yf_profile_raw, tickers)):
                 res[t] = r
-        if all(v is None for v in res.values()):
-            raise _ProfilesUnavailable("yfinance no devolvió perfiles")
+        if sum(v is not None for v in res.values()) * 2 < len(tickers):
+            raise _ProfilesUnavailable("yfinance devolvió perfiles de menos de la mitad de los tickers")
     return res
 
 
 def get_profiles(tickers) -> dict:
-    """fetch_profiles sin lanzar excepciones: si falla devuelve {} (la interfaz lo avisa)."""
+    """Perfil por ticker combinando, en este orden: lo que TÚ clasificaste a mano
+    (`manual_profiles`) → Yahoo → sector del S&P 500 (Wikipedia) → ETF conocidos. Nunca lanza.
+    Devuelve {ticker: {..., "source": "manual"|"yahoo"|"sp500"|"conocido"} | None}."""
     tks = tuple(sorted({str(t).strip().upper() for t in tickers if str(t).strip()}))
     try:
-        return fetch_profiles(tks)
+        yh = dict(fetch_profiles(tks))
     except Exception:
-        return {}
+        yh = {}
+    out: dict = {}
+    sp = None
+    manual = st.session_state.get("manual_profiles") or {}
+    for t in tks:
+        m = manual.get(t) or {}
+        p = yh.get(t)
+        if p and (p.get("sector") or p.get("type")):
+            prof = dict(p, source="yahoo")
+        else:
+            if sp is None:
+                try:
+                    sp = fetch_sp500_sectors()
+                except Exception:
+                    sp = {}
+            if t in _KNOWN_FUNDS:
+                prof = {"name": t, "sector": None, "industry": None, "country": None, "type": "ETF",
+                        "category": _KNOWN_FUNDS[t], "source": "conocido"}
+            elif t in sp:
+                # Wikipedia no trae país de la empresa: el S&P 500 es de empresas de EE. UU. (aprox.)
+                prof = {"name": t, "sector": sp[t], "industry": None, "country": "United States",
+                        "type": "EQUITY", "category": None, "source": "sp500"}
+            else:
+                prof = None
+        if m.get("sector") or m.get("country"):
+            prof = dict(prof or {"name": t, "type": None, "category": None, "industry": None},
+                        sector=m.get("sector") or (prof or {}).get("sector"),
+                        country=m.get("country") or (prof or {}).get("country"), source="manual")
+            if m.get("sector"):
+                prof["type"] = "EQUITY"          # lo que tú escribes manda sobre "es un fondo"
+        out[t] = prof
+    return out
 
 
 class _HistoryUnavailable(Exception):

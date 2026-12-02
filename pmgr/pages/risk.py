@@ -11,6 +11,7 @@ from pmgr.data import (
     get_profiles,
 )
 from pmgr.insights import (
+    MIN_OBS,
     SCENARIOS,
     concentration_stats,
     country_label,
@@ -97,16 +98,20 @@ def render_concentration(hdf: pd.DataFrame, returns_df: pd.DataFrame, bench: str
                  accent=(C_GREEN if dr > 1.3 else C_GOLD) if np.isfinite(dr) else "")
     st.caption(
         "**Posiciones efectivas** = cuántas posiciones del mismo tamaño tendrían tu mismo nivel de "
-        "concentración (1 / suma de pesos²). Si tienes 12 pero solo 6 efectivas, unas pocas mandan. "
-        + (f"Cobertura de datos para el riesgo: {rk['covered']:.0%} del portafolio." if rk["covered"] < 0.999 else ""))
+        "concentración (1 / suma de pesos²). Si tienes 12 pero solo 6 efectivas, unas pocas mandan.")
+    if rk["excluded"]:
+        wx = sum(w.get(t, 0) for t in rk["excluded"])
+        st.caption(f"⚠️ Sin historial suficiente (menos de {MIN_OBS} días) para la correlación y el riesgo: "
+                   f"**{', '.join(rk['excluded'])}** ({wx:.0%} del portafolio). Las demás cifras sí los incluyen.")
 
     with st.spinner("Consultando sectores y países…"):
         prof = get_profiles(list(w))
-    if not prof:
-        st.caption("⚠️ No pude consultar los sectores en Yahoo Finance en este momento; vuelve a intentarlo en un rato.")
-        return
     sec = exposure_by(w, {t: sector_label(prof.get(t)) for t in w})
     cty = exposure_by(w, {t: country_label(prof.get(t)) for t in w})
+    unclassified = [t for t in w if not sector_label(prof.get(t))]
+    if len(unclassified) == len(w):
+        st.caption("⚠️ No pude obtener los sectores automáticamente (Yahoo suele limitar estas consultas desde "
+                   "servidores). Clasifícalos a mano abajo: queda guardado en tu portafolio.")
     c1, c2 = st.columns(2)
     with c1:
         st.plotly_chart(_exposure_bar(sec, "Por sector"), width="stretch", config=PLOTLY_CONFIG)
@@ -117,8 +122,47 @@ def render_concentration(hdf: pd.DataFrame, returns_df: pd.DataFrame, bench: str
     if alerts:
         st.warning("Concentración alta (más de 40 %): " + " · ".join(alerts) + ". "
                    "Si ese grupo cae, arrastra una parte grande de tu portafolio.")
-    st.caption("Los fondos/ETF se agrupan por su categoría porque no se desglosa su contenido; "
-               "un ETF de tecnología suma riesgo de tecnología aunque aquí aparezca aparte.")
+    notes = ["Los fondos/ETF se agrupan por su categoría porque no se desglosa su contenido; "
+             "un ETF de tecnología suma riesgo de tecnología aunque aquí aparezca aparte."]
+    if any((p or {}).get("source") == "sp500" for p in prof.values()):
+        notes.append("Cuando Yahoo no responde, el sector sale de la tabla del S&P 500 (Wikipedia) y el país se "
+                     "asume Estados Unidos (aproximado).")
+    st.caption(" ".join(notes))
+    _render_manual_profiles(w, prof, unclassified)
+
+
+def _render_manual_profiles(w: dict, prof: dict, unclassified: list) -> None:
+    """Clasificación manual de sector/país (se guarda en el portafolio y manda sobre lo automático)."""
+    manual = dict(st.session_state.get("manual_profiles") or {})
+    with st.expander(f"Clasificar a mano ({len(unclassified)} sin clasificar)" if unclassified
+                     else "Corregir sectores a mano", expanded=False):
+        st.caption("Escribe el sector y el país que quieras para cada activo; lo que escribas manda sobre lo "
+                   "automático. Ejemplos de sector: Tecnología, Salud, Finanzas, Energía, Consumo básico, "
+                   "Fondos/ETF · Oro. Déjalo vacío para volver a lo automático.")
+        show = list(dict.fromkeys(unclassified + [t for t in w if t in manual]))
+        if not show:
+            show = sorted(w)
+        base = pd.DataFrame({
+            "Ticker": show,
+            "Sector": [(manual.get(t) or {}).get("sector") or (sector_label(prof.get(t)) or "") for t in show],
+            "País": [(manual.get(t) or {}).get("country") or (country_label(prof.get(t)) or "") for t in show],
+        })
+        ed = st.data_editor(base, hide_index=True, width="stretch", key="manual_profiles_editor",
+                            disabled=["Ticker"], column_config={
+                                "Sector": st.column_config.TextColumn("Sector"),
+                                "País": st.column_config.TextColumn("País")})
+        if st.button("💾 Guardar clasificación", key="save_manual_profiles", width="stretch"):
+            new = {k: v for k, v in manual.items() if k not in set(show)}
+            for _, r in ed.iterrows():
+                sec_, cty_ = str(r.get("Sector") or "").strip(), str(r.get("País") or "").strip()
+                auto_s, auto_c = (sector_label(prof.get(r["Ticker"])) or ""), (country_label(prof.get(r["Ticker"])) or "")
+                if (sec_ and sec_ != auto_s) or (cty_ and cty_ != auto_c):
+                    new[r["Ticker"]] = {k: v for k, v in (("sector", sec_ if sec_ != auto_s else ""),
+                                                          ("country", cty_ if cty_ != auto_c else "")) if v}
+            st.session_state["manual_profiles"] = new
+            st.session_state.pop("manual_profiles_editor", None)
+            st.session_state["_flash"] = "✅ Clasificación guardada."
+            st.rerun()
 
 
 def _betas(tickers: list, returns_df: pd.DataFrame, bench: str) -> dict:

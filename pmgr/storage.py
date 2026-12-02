@@ -312,6 +312,7 @@ def save_portfolio(name: str, transactions: list[dict], target_weights: dict, be
         "perf_use_custom":   st.session_state.get("perf_use_custom", False),
         "watchlist":         st.session_state.get("watchlist", []),
         "manual_splits":     st.session_state.get("manual_splits", []),
+        "manual_profiles":   st.session_state.get("manual_profiles", {}),
     }
     # 1. Guardar localmente (siempre)
     with open(_portfolio_path(name), "w", encoding="utf-8") as f:
@@ -384,7 +385,7 @@ _GIST_LAST_FILE = "last_portfolio.txt"
 
 _PERSISTED_KEYS = ("transactions", "target_weights", "benchmark", "thesis", "alerts",
                    "extra_benchmarks", "perf_custom_start", "perf_use_custom", "watchlist",
-                   "manual_splits")
+                   "manual_splits", "manual_profiles")
 
 
 def _persisted_state() -> dict:
@@ -420,6 +421,7 @@ def apply_portfolio_data(data: dict, name: str) -> None:
     st.session_state["perf_use_custom"]  = data.get("perf_use_custom", False)
     st.session_state["watchlist"]        = data.get("watchlist", [])
     st.session_state["manual_splits"]    = data.get("manual_splits", [])
+    st.session_state["manual_profiles"]  = data.get("manual_profiles", {})
     # Recién cargado = ya guardado: no re-escribir hasta que cambie algo
     st.session_state["_last_saved_fp"]   = _txns_fingerprint(_persisted_state())
     _remember_last_portfolio(st.session_state["portfolio_name"])

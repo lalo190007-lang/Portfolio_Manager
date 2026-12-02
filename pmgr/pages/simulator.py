@@ -57,7 +57,7 @@ def _metrics(weights: dict, common: pd.DataFrame, bench_r, rf: float, prof: dict
     return {"vol": rk["vol"] * 100, "beta": rk["beta"], "sharpe": rk["sharpe"], "var95": rk["var95"] * 100,
             "maxdd": rk["maxdd"] * 100, "corr": rk["avg_corr"], "n": cs["n"], "n_eff": cs["n_eff"],
             "top1": cs["top1"] * 100, "sector": _max_group(weights, prof) * 100, "series": rk["series"],
-            "covered": rk["covered"]}
+            "covered": rk["covered"], "excluded": rk["excluded"]}
 
 
 def _row_html(label, b, a, fmt, better, hint="") -> str:
@@ -159,6 +159,10 @@ def render_whatif(hdf: pd.DataFrame, on_adopt=None) -> None:
     bench_r = ret[bench] if bench in ret.columns else None
     mb = _metrics(w_b, common, bench_r, rf, prof)
     ma = _metrics(w_a, common, bench_r, rf, prof)
+    short = sorted(set(mb.get("excluded", [])) | set(ma.get("excluded", [])))
+    if short:
+        st.caption(f"⚠️ Sin historial suficiente (menos de 60 días) para el riesgo: **{', '.join(short)}**. "
+                   "Se dejan fuera de esas métricas y el resto se re-escala.")
     miss = [t for t in union if t not in ret.columns]
     if miss:
         st.caption(f"⚠️ Sin histórico para **{', '.join(miss)}**: no cuenta en las métricas de riesgo.")

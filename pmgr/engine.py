@@ -259,6 +259,8 @@ def init_state() -> None:
         "watchlist":         [],
         # splits manuales (respaldo de yfinance): [{Ticker, Date, Factor}]
         "manual_splits":     [],
+        # sector/país que tú clasificas a mano: {TICKER: {"sector": ..., "country": ...}}
+        "manual_profiles":   {},
     }
     for k, v in defaults.items():
         if k not in st.session_state:
