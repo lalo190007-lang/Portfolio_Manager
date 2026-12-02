@@ -518,9 +518,6 @@ hr { border-color: var(--border) !important; }
     .pm-sticky { gap: 2px 12px; padding: 6px 10px; font-size: 0.68rem; }
     .pm-sticky .pm-st-hide-sm, .pm-sticky .pm-st-sep { display: none; }
 }
-[data-testid="stElementContainer"]:has(.pm-sticky), [data-testid="stFragment"]:has(> * .pm-sticky) {
-    position: sticky; top: 3.3rem; z-index: 990;
-}
 
 /* ── Estados vacíos y de carga ────────────────────────────── */
 .pm-empty {

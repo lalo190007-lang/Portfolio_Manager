@@ -81,19 +81,35 @@ _JS = r"""
     for (var i = 0; i < els.length; i++) countUp(els[i]);
   }
 
-  // ── Barra de resumen fija: se pega al hijo directo del bloque principal ──
+  // ── Barra de resumen fija ──
+  // `position: sticky` dependía de cómo cada versión de Streamlit apila los bloques y en algunas se encimaba con el
+  // título. Ahora la barra se queda en su lugar y, al bajar, pasa a `position: fixed` justo bajo el encabezado; su
+  // hueco en el flujo se conserva (así nada salta) y con z-index alto siempre queda por encima del contenido.
+  var FIX = ['position', 'top', 'left', 'width', 'zIndex', 'margin', 'boxSizing'];
   function sticky() {
     var bar = D.querySelector('.pm-sticky');
     if (!bar) return;
-    var el = bar;
-    while (el.parentElement) {
-      if (el.parentElement.getAttribute('data-testid') === 'stVerticalBlock') {
-        if (el.style.position !== 'sticky') { el.style.position = 'sticky'; el.style.top = '3.3rem'; el.style.zIndex = '990'; }
-        return;
-      }
-      el = el.parentElement;
+    var slot = bar.closest('[data-testid="stElementContainer"]') || bar.parentElement;
+    var hdr = D.querySelector('[data-testid="stHeader"]');
+    var top = (hdr ? hdr.getBoundingClientRect().height : 56) + 4;
+    var fixed = bar.style.position === 'fixed';
+    if (!fixed) slot.style.minHeight = (bar.offsetHeight + 12) + 'px';
+    var r = slot.getBoundingClientRect();
+    if (r.top < top) {
+      bar.style.position = 'fixed'; bar.style.top = top + 'px'; bar.style.left = r.left + 'px';
+      bar.style.width = r.width + 'px'; bar.style.zIndex = '1000'; bar.style.margin = '0'; bar.style.boxSizing = 'border-box';
+    } else if (fixed) {
+      for (var i = 0; i < FIX.length; i++) bar.style[FIX[i]] = '';
     }
   }
+  if (S.stickyFn) {
+    try { D.removeEventListener('scroll', S.stickyFn, true); P.removeEventListener('resize', S.stickyFn); D.removeEventListener('click', S.stickyClick, true); } catch (e) {}
+  }
+  S.stickyFn = sticky;
+  S.stickyClick = function () { setTimeout(sticky, 420); };      // p. ej. al abrir o cerrar la barra lateral
+  D.addEventListener('scroll', sticky, true);
+  P.addEventListener('resize', sticky);
+  D.addEventListener('click', S.stickyClick, true);
 
   // pasada inicial (o de restauración si se apagó el modo privado) y vigilancia de cambios
   walk(D.body, CFG.private ? mask : unmask);
