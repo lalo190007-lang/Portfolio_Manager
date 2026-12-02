@@ -51,6 +51,14 @@ from pmgr.engine import (
 from pmgr.mktcal import (
     price_day_label,
 )
+from pmgr.pages.dash_widgets import (
+    WINDOWS,
+    calendar_html,
+    donut_html,
+    hero_html,
+    pnl_list_html,
+    rebase_window,
+)
 from pmgr.theme import (
     C_BG,
     C_BLUE,
@@ -89,99 +97,8 @@ from pmgr.theme import (
     show_chart,
     empty_state,
     loading,
+    RGB_GOLD,
 )
-
-
-def _build_donut_html(df_live: pd.DataFrame, nav: float,
-                      chart_colors: list) -> str:
-    """
-    Donut SVG + leyenda con logos como un único bloque HTML unificado.
-    Sin Plotly — control total sobre el layout.
-    """
-    import math
-
-    total = df_live["Valor"].sum()
-    if total <= 0:
-        return ""
-
-    sorted_df = df_live.sort_values("Valor", ascending=False).reset_index(drop=True)
-    cx, cy, R, ri = 100, 100, 88, 58   # centro, radio externo, radio interno
-    angle = -90.0                        # empieza desde arriba
-
-    svg_paths = ""
-    legend_rows = ""
-
-    for i, row in sorted_df.iterrows():
-        pct   = row["Valor"] / total
-        sweep = pct * 360
-        clr   = chart_colors[i % len(chart_colors)]
-        tick  = str(row["Emisora"])
-
-        # Ángulos con pequeño gap entre sectores
-        a1 = math.radians(angle + 0.7)
-        a2 = math.radians(angle + sweep - 0.7)
-        laf = 1 if sweep > 180 else 0
-
-        x1o, y1o = cx + R  * math.cos(a1), cy + R  * math.sin(a1)
-        x2o, y2o = cx + R  * math.cos(a2), cy + R  * math.sin(a2)
-        x1i, y1i = cx + ri * math.cos(a1), cy + ri * math.sin(a1)
-        x2i, y2i = cx + ri * math.cos(a2), cy + ri * math.sin(a2)
-
-        pd_ = (f"M{x1o:.1f} {y1o:.1f}"
-               f"A{R} {R} 0 {laf} 1 {x2o:.1f} {y2o:.1f}"
-               f"L{x2i:.1f} {y2i:.1f}"
-               f"A{ri} {ri} 0 {laf} 0 {x1i:.1f} {y1i:.1f}Z")
-        tooltip = f"{tick} · {pct:.1%} · ${row['Valor']:,.0f}"
-        svg_paths += (
-            f'<path d="{pd_}" fill="{clr}" '
-            f'style="cursor:default;transition:opacity .15s;" '
-            f'onmouseover="this.style.opacity=\'0.7\'" '
-            f'onmouseout="this.style.opacity=\'1\'">'
-            f'<title>{tooltip}</title></path>\n'
-        )
-
-        logo = f"https://assets.parqet.com/logos/symbol/{tick.upper()}"
-        legend_rows += (
-            f'<div style="display:flex;align-items:center;gap:7px;padding:4px 0;">'
-            f'<div style="width:8px;height:8px;border-radius:50%;'
-            f'background:{clr};flex-shrink:0;"></div>'
-            f'<img src="{logo}" width="22" height="22" '
-            f'style="border-radius:5px;object-fit:contain;'
-            f'background:{C_CARD};padding:1px;flex-shrink:0;" '
-            f'onerror="this.style.display=\'none\'">'
-            f'<span style="font-family:\'IBM Plex Mono\',monospace;font-size:0.72rem;'
-            f'color:{C_TEXT2};flex:1;">{tick}</span>'
-            f'<span style="font-family:\'IBM Plex Mono\',monospace;font-size:0.70rem;'
-            f'color:{C_DIM};flex-shrink:0;">{pct:.1%}</span>'
-            f'</div>'
-        )
-        angle += sweep
-
-    nav_str = f"${nav:,.0f}" if nav < 1_000_000 else f"${nav/1_000:.0f}K"
-    n = len(sorted_df)
-
-    return (
-        f'<div style="background:{C_BG};border:1px solid rgba({RGB_TEXT},0.08);'
-        f'border-radius:12px;padding:14px 18px 14px 10px;'
-        f'display:flex;align-items:center;gap:4px;">'
-        # ── SVG donut ──
-        f'<div style="flex-shrink:0;">'
-        f'<svg width="190" height="190" viewBox="0 0 200 200">'
-        f'{svg_paths}'
-        f'<text x="100" y="95" text-anchor="middle" dominant-baseline="middle" '
-        f'style="fill:{C_TEXT};font-size:16px;font-weight:700;'
-        f'font-family:\'IBM Plex Mono\',monospace;">{nav_str}</text>'
-        f'<text x="100" y="114" text-anchor="middle" '
-        f'style="fill:{C_DIM};font-size:10px;font-family:\'IBM Plex Mono\',monospace;">'
-        f'{n} activos</text>'
-        f'</svg></div>'
-        # ── Leyenda ──
-        f'<div style="flex:1;min-width:0;padding-left:6px;">'
-        f'<div style="font-size:0.58rem;color:{C_DIM};font-family:\'IBM Plex Mono\',monospace;'
-        f'text-transform:uppercase;letter-spacing:2px;margin-bottom:6px;">Composición</div>'
-        f'{legend_rows}'
-        f'</div></div>'
-    )
 
 
 def tab_dashboard() -> None:
@@ -300,151 +217,12 @@ def tab_dashboard() -> None:
     risk = _risk(tuple(df_live["Emisora"]), tuple(df_live["Peso"]), bench,
                  float(st.session_state.get("rf_rate", 0.04)))
 
-    # ── Colores ───────────────────────────────────────────────
-    gc = lambda v, rev=False: (C_GREEN if (v>=0)^rev else C_RED)
-    ic = lambda v: "▲" if v >= 0 else "▼"
-
     # ═══════════════════════════════════════════════════════════
-    # SECCIÓN 1: HERO HEADER (HTML auto-contenido)
+    # SECCIÓN 1: PORTADA — se reserva el lugar aquí y se dibuja más abajo, cuando ya existe la
+    # curva de los últimos 90 días (la mini-gráfica de la portada)
     # ═══════════════════════════════════════════════════════════
-    def _build_monthly_hero(data: dict) -> str:
-        if not data:
-            return ""
-        _mn = ["Ene","Feb","Mar","Abr","May","Jun","Jul","Ago","Sep","Oct","Nov","Dic"]
-        _years = sorted(data.keys())
-        rows_html = ""
-        for _yr in _years:
-            cells = ""
-            for _mo in range(1, 13):
-                _rv = data[_yr].get(_mo)
-                if _rv is None:
-                    cells += (
-                        f'<td style="padding:5px 0;text-align:center;'
-                        f'font-family:{FONT_MONO};font-size:0.65rem;'
-                        f'color:{C_PANEL};border-radius:5px;">—</td>'
-                    )
-                else:
-                    # Color: verde → rojo lineal, máximo visual en ±10%
-                    _pct = max(-1, min(1, _rv / 0.10))
-                    if _rv >= 0:
-                        _a   = min(0.85, 0.15 + _pct * 0.70)
-                        _bg  = f"rgba({RGB_GREEN},{_a:.2f})"
-                        _txt = C_BG if _a > 0.45 else C_GREEN
-                    else:
-                        _a   = min(0.85, 0.15 + abs(_pct) * 0.70)
-                        _bg  = f"rgba({RGB_RED},{_a:.2f})"
-                        _txt = C_BG if _a > 0.45 else C_RED
-                    cells += (
-                        f'<td style="padding:5px 4px;text-align:center;'
-                        f'background:{_bg};border-radius:5px;'
-                        f'font-family:{FONT_MONO};font-size:0.68rem;'
-                        f'font-weight:600;color:{_txt};white-space:nowrap;">'
-                        f'{_rv:+.1%}</td>'
-                    )
-            rows_html += (
-                f'<tr>'
-                f'<td style="padding:5px 10px 5px 0;font-family:{FONT_MONO};'
-                f'font-size:0.65rem;color:{C_DIM};white-space:nowrap;">{_yr}</td>'
-                f'{cells}</tr>'
-            )
-        header_cells = "".join(
-            f'<th style="padding:0 4px 6px;text-align:center;font-family:{FONT_MONO};'
-            f'font-size:0.6rem;font-weight:600;color:{C_LINE};letter-spacing:0.5px;">{m}</th>'
-            for m in _mn
-        )
-        return (
-            f'<div style="background:{C_CARD2};border:1px solid rgba({RGB_TEXT},0.08);'
-            f'border-radius:12px;padding:18px 24px 16px;margin-bottom:10px;">'
-            f'<div style="font-size:0.58rem;font-weight:700;letter-spacing:1.5px;'
-            f'color:{C_LINE};text-transform:uppercase;font-family:{FONT_MONO};'
-            f'margin-bottom:10px;">Retornos Mensuales</div>'
-            f'<table style="border-collapse:separate;border-spacing:3px 0;width:100%;">'
-            f'<thead><tr><th style="width:36px"></th>{header_cells}</tr></thead>'
-            f'<tbody>{rows_html}</tbody>'
-            f'</table></div>'
-        )
-
-    def _hero_stat(label, value, color, sub=""):
-        return (
-            f'<div style="text-align:right;">'
-            f'<div style="font-size:0.6rem;color:{C_DIM};text-transform:uppercase;'
-            f'letter-spacing:1.5px;font-family:{FONT_MONO};margin-bottom:4px;">{label}</div>'
-            f'<div class="pm-serif" style="font-size:2rem;font-weight:500;color:{color};'
-            f'line-height:1;letter-spacing:-0.02em;">{value}</div>'
-            + (f'<div style="font-size:0.8rem;color:{color};opacity:0.7;'
-               f'font-family:{FONT_MONO};margin-top:2px;">{sub}</div>' if sub else "")
-            + '</div>'
-        )
-
-    def _hero_chip(label, value, color):
-        return (
-            f'<div style="display:flex;flex-direction:column;align-items:center;'
-            f'background:rgba({RGB_TEXT},0.04);border:1px solid rgba({RGB_TEXT},0.07);'
-            f'border-radius:12px;padding:8px 14px;min-width:80px;">'
-            f'<span style="font-size:0.58rem;color:{C_DIM};text-transform:uppercase;'
-            f'letter-spacing:1px;font-family:{FONT_MONO};margin-bottom:3px;">{label}</span>'
-            f'<span style="font-size:0.9rem;font-weight:600;color:{color};'
-            f'font-family:{FONT_MONO};">{value}</span></div>'
-        )
-
-    sh_c  = C_GREEN if risk.get("sh",0)>1 else (C_GOLD if risk.get("sh",0)>0 else C_RED)
-    chips = "".join([
-        _hero_chip("Sharpe 1A",  f"{risk.get('sh',0):.2f}",  sh_c),
-        _hero_chip("Vol. 1A",    f"{risk.get('av',0):.1%}",  C_GOLD),
-        _hero_chip("Max DD 1A",  f"{risk.get('mdd',0):.1%}", C_RED),
-        _hero_chip("VaR 95%",    f"{risk.get('v95',0):.2%}", C_RED),
-        _hero_chip("Beta",       str(risk.get("beta","—")),   C_PURPLE),
-        _hero_chip("Posiciones", str(len(df_live)),            C_BLUE),
-    ])
-
-    _dc = gc(daily_usd); _tc = gc(total_pnl); _ac = gc(alpha_today)
     _cash = compute_cash_balance(adjusted_transactions_df())
-    _cash_html = (f"&ensp;·&ensp;<span style='color:{C_BLUE};'>Efectivo ${_cash:,.2f}</span>"
-                  if _cash is not None else "")
-
-    st.markdown(f"""
-<style>
-@keyframes _fi{{from{{opacity:0;transform:translateY(8px)}}to{{opacity:1;transform:translateY(0)}}}}
-.pm-hero{{animation:_fi .4s ease-out both}}
-</style>
-<div class="pm-hero" style="
-  background:{C_CARD2};
-  border:1px solid rgba({RGB_TEXT},0.08);border-radius:10px;
-  padding:28px 32px 22px;margin-bottom:12px;position:relative;overflow:hidden;
-  box-shadow:var(--shadow);">
-
-  <div style="display:flex;justify-content:space-between;align-items:flex-start;
-              flex-wrap:wrap;gap:20px;margin-bottom:22px;">
-    <!-- NAV principal — estilo Apple Stocks -->
-    <div>
-      <div style="display:flex;align-items:center;gap:7px;margin-bottom:10px;">
-        <span class="live-dot"></span>
-        <span style="font-size:0.62rem;font-weight:600;letter-spacing:1.8px;color:{C_DIM};
-                     text-transform:uppercase;font-family:{FONT_MONO};">VALOR DE PORTAFOLIO</span>
-      </div>
-      <div class="pm-serif" style="font-size:3.9rem;font-weight:500;color:{C_TEXT};line-height:1;
-                  letter-spacing:-0.03em;">${nav:,.2f}</div>
-      <div style="font-size:0.8rem;color:{C_LINE};margin-top:8px;font-family:{FONT_MONO};">
-        <span style="color:{C_DIM};">≈ ${nav*fx:,.0f} MXN</span>
-        &ensp;·&ensp;
-        <span>Invertido ${cost_total:,.0f}</span>{_cash_html}
-      </div>
-    </div>
-    <!-- Tres métricas clave -->
-    <div style="display:flex;gap:28px;flex-wrap:wrap;align-items:flex-start;padding-top:4px;">
-      {_hero_stat(price_day_label(), f"{ic(daily_usd)} ${abs(daily_usd):,.2f}", _dc, f"{daily_pct:+.2%}")}
-      {_hero_stat("P&amp;L Total", f"{ic(total_pnl)} ${abs(total_pnl):,.2f}", _tc, f"{total_ret:+.2%}")}
-      {_hero_stat(f"vs {bench}", f"{alpha_today:+.2%}", _ac, f"{bench}: {bench_today:+.2%}")}
-    </div>
-  </div>
-
-  <!-- Divisor -->
-  <div style="height:1px;background:rgba({RGB_TEXT},0.07);margin-bottom:16px;"></div>
-
-  <!-- Chips de riesgo -->
-  <div style="display:flex;gap:8px;flex-wrap:wrap;">{chips}</div>
-</div>
-""", unsafe_allow_html=True)
+    hero_ph = st.empty()
 
     # ═══════════════════════════════════════════════════════════
     # SECCIÓN 2: GRÁFICA RENDIMIENTO + DONUT
@@ -512,190 +290,124 @@ def tab_dashboard() -> None:
             _y, _m = _ts.year, _ts.month
             _monthly_hero.setdefault(_y, {})[_m] = float(_rv)
 
-    # Renderizar mini heatmap como extensión del hero (misma estética)
+    _mv = None
+    if (df_live["Var. Día %"].abs() > 0).any():
+        _b, _w = df_live.loc[df_live["Var. Día %"].idxmax()], df_live.loc[df_live["Var. Día %"].idxmin()]
+        _mv = ((str(_b["Emisora"]), float(_b["Var. Día %"])), (str(_w["Emisora"]), float(_w["Var. Día %"])))
+    hero_ph.markdown(hero_html(
+        nav=nav, fx=fx, cost_total=cost_total, cash=_cash, day_label=price_day_label(), daily_usd=daily_usd,
+        daily_pct=daily_pct, total_pnl=total_pnl, total_ret=total_ret, bench=bench, alpha_today=alpha_today,
+        bench_today=bench_today, risk=risk, n_pos=len(df_live), movers=_mv,
+        spark_values=(list(port_c.tail(90).values) if port_c is not None and len(port_c) >= 3 else None)),
+        unsafe_allow_html=True)
     if _monthly_hero:
-        st.markdown(_build_monthly_hero(_monthly_hero), unsafe_allow_html=True)
+        st.markdown(calendar_html(_monthly_hero), unsafe_allow_html=True)
+
+    CHART_COLORS = [C_BLUE, C_GREEN, C_GOLD, C_PURPLE, C_ORANGE, C_PINK, C_CYAN, C_GREEN_MD,
+                    C_GOLD_LT, C_PURPLE_LT, C_RED, C_CYAN_LT]
+    # La curva y la dona comparten altura (crece con el número de posiciones) para que no queden huecos
+    H1 = int(max(390, min(600, 100 + 31 * len(df_live))))
+
+    # ── Barra de herramientas de la curva: rango de tiempo + resumen contra el benchmark ──
+    pw = bw = ws = None
+    if port_c is not None and len(port_c) > 1:
+        t_rng, t_stats = st.columns([1.25, 2.4], vertical_alignment="center")
+        with t_rng:
+            _rng = st.radio("Rango de tiempo", WINDOWS, key="dash_range", horizontal=True,
+                            label_visibility="collapsed")
+        pw, bw, ws = rebase_window(port_c, bench_c, _rng)
+        _sc = C_GREEN if ws["port_ret"] >= 0 else C_RED
+        _stats = (f'<span class="pm-ws"><span style="color:{C_GOLD};">●</span> Portafolio'
+                  f'<b style="--c:{_sc};">{ws["port_ret"]:+.1%}</b></span>')
+        if ws["bench_ret"] is not None:
+            _stats += (f'<span class="pm-ws"><span style="color:{C_MUTED};">┄</span> {bench}'
+                       f'<b style="--c:{C_TEXT2};">{ws["bench_ret"]:+.1%}</b></span>')
+            _ac = C_GREEN if ws["alpha_pts"] >= 0 else C_RED
+            _stats += (f'<span class="pm-ws">Diferencia<b style="--c:{_ac};">{ws["alpha_pts"]:+.1f} pts</b></span>')
+        if ws["full"]:
+            _stats += '<span class="pm-ws">desde tu primera compra</span>'
+        with t_stats:
+            st.markdown(f'<div class="pm-wstats">{_stats}</div>', unsafe_allow_html=True)
 
     col_line, col_donut = st.columns([3, 2], gap="small")
 
     with col_line:
-        if port_c is not None and len(port_c) > 0:
-            fig_l = go.Figure()
-
-            # Rango Y ajustado a los datos reales (sin incluir el 0)
-            _all_vals = list(port_c.values)
-            if bench_c is not None:
-                _all_vals += list(bench_c.values)
-            _y_min = min(_all_vals)
-            _y_max = max(_all_vals)
-            _y_pad = max((_y_max - _y_min) * 0.10, 2)
-            _y_lo, _y_hi = _y_min - _y_pad, _y_max + _y_pad
-
-            # Benchmark primero (atrás)
-            if bench_c is not None:
+        if pw is not None and len(pw) > 0:
+            with st.container(key="dash_twr"):
+                fig_l = go.Figure()
+                _all_vals = list(pw.values) + (list(bw.values) if bw is not None else [])
+                _y_min, _y_max = min(_all_vals), max(_all_vals)
+                _y_pad = max((_y_max - _y_min) * 0.12, 2)
+                _up = float(pw.iloc[-1]) >= 100
+                _lc = C_GOLD if _up else C_RED
+                _rgb = RGB_GOLD if _up else RGB_RED
+                if bw is not None:
+                    fig_l.add_trace(go.Scatter(
+                        x=bw.index, y=bw.values, name=bench, mode="lines",
+                        line=dict(color=f"rgba({RGB_MUTED},0.65)", width=1.3, dash="dot"),
+                        hovertemplate=f"<b>{bench}</b>: %{{y:.1f}}<extra></extra>"))
                 fig_l.add_trace(go.Scatter(
-                    x=bench_c.index, y=bench_c.values, name=bench,
-                    mode="lines",
-                    line=dict(color=f"rgba({RGB_MUTED},0.5)", width=1.2, dash="dot"),
-                    hovertemplate=f"<b>{bench}</b>: %{{y:.1f}}<extra></extra>",
-                ))
-
-            # Fill que imita el gradiente de Apple Stocks sobre fondo negro
-            _line_clr = C_BLUE if float(port_c.iloc[-1]) >= 100 else C_RED
-            _fill_clr = f"rgba({RGB_BLUE},0.18)" if _line_clr == C_BLUE else f"rgba({RGB_RED},0.18)"
-            fig_l.add_trace(go.Scatter(
-                x=port_c.index, y=port_c.values, name="Portafolio (TWR)",
-                mode="lines",
-                line=dict(color=_line_clr, width=2),
-                fill="tozeroy", fillcolor=_fill_clr,
-                hovertemplate="TWR: <b>%{y:.1f}</b><extra></extra>",
-            ))
-
-            # Punto final destacado
-            fig_l.add_trace(go.Scatter(
-                x=[port_c.index[-1]], y=[float(port_c.iloc[-1])],
-                mode="markers", showlegend=False,
-                marker=dict(color=_line_clr, size=7,
-                            line=dict(color=C_TEXT, width=1.5)),
-                hoverinfo="skip",
-            ))
-
-            # Anotación del delta final
-            _final_port = float(port_c.iloc[-1])
-            _anno_clr   = C_GREEN if _final_port >= 100 else C_RED
-            fig_l.add_annotation(
-                x=port_c.index[-1], y=_final_port,
-                text=f"<b>{_final_port - 100:+.1f}%</b>",
-                showarrow=False, xanchor="left", yanchor="middle",
-                font=dict(size=12, color=_anno_clr, family=FONT_MONO_NAME),
-                xshift=8,
-            )
-
-            # Línea base 100
-            fig_l.add_hline(y=100, line_width=1, line_dash="dot",
-                            line_color=f"rgba({RGB_TEXT},0.12)")
-
-            fig_l.update_layout(
-                **_pl(),
-                paper_bgcolor=C_BG,
-                plot_bgcolor=C_BG,
-                title=dict(text="Rendimiento TWR (base 100)",
-                           font=dict(size=11, color=C_DIM, family=FONT_MONO_NAME), x=0),
-                height=308, margin=dict(t=40, b=32, l=8, r=52),
-                hovermode="x unified",
-                legend=dict(orientation="h", y=1.08, x=0,
-                            font=dict(size=10, color=C_MUTED),
-                            bgcolor=f"rgba({RGB_BLACK},0)"),
-            )
-            fig_l.update_xaxes(showgrid=False, zeroline=False,
-                               tickfont=dict(size=9, color=C_DIM, family=FONT_MONO_NAME),
-                               tickcolor=f"rgba({RGB_TEXT},0.06)")
-            fig_l.update_yaxes(range=[_y_lo, _y_hi],
-                               showgrid=True,
-                               gridcolor=f"rgba({RGB_TEXT},0.04)",
-                               zeroline=False,
-                               tickfont=dict(size=9, color=C_DIM, family=FONT_MONO_NAME))
-            show_chart(fig_l, width="stretch", config=PLOTLY_CONFIG)
+                    x=pw.index, y=pw.values, name="Portafolio", mode="lines",
+                    line=dict(color=_lc, width=2.6, shape="spline", smoothing=0.5),
+                    fill="tozeroy", fillgradient=dict(type="vertical", colorscale=[[0, f"rgba({_rgb},0)"],
+                                                                                    [1, f"rgba({_rgb},0.32)"]]),
+                    hovertemplate="Portafolio: <b>%{y:.1f}</b><extra></extra>"))
+                _last = float(pw.iloc[-1])
+                fig_l.add_trace(go.Scatter(x=[pw.index[-1]], y=[_last], mode="markers", showlegend=False, hoverinfo="skip",
+                                           marker=dict(color=_lc, size=9, line=dict(color=C_TEXT, width=2))))
+                fig_l.add_annotation(x=pw.index[-1], y=_last, text=f"<b>{_last - 100:+.1f}%</b>", showarrow=False,
+                                     xanchor="left", yanchor="middle", xshift=10,
+                                     font=dict(size=12, color=C_GREEN if _last >= 100 else C_RED, family=FONT_MONO_NAME))
+                if len(pw) >= 10:                                     # máximo y mínimo de la ventana
+                    for _lbl, _ix, _pos in (("máx", pw.idxmax(), "top"), ("mín", pw.idxmin(), "bottom")):
+                        fig_l.add_annotation(x=_ix, y=float(pw[_ix]), text=f"{_lbl} {float(pw[_ix]) - 100:+.0f}%",
+                                             showarrow=False, yshift=11 if _pos == "top" else -11,
+                                             font=dict(size=9, color=C_DIM, family=FONT_MONO_NAME))
+                fig_l.add_hline(y=100, line_width=1, line_dash="dot", line_color=f"rgba({RGB_TEXT},0.14)")
+                fig_l.update_layout(height=H1, margin=dict(t=18, b=30, l=8, r=58), hovermode="x unified",
+                                    showlegend=False)
+                fig_l.update_xaxes(showgrid=False, zeroline=False)
+                fig_l.update_yaxes(range=[_y_min - _y_pad, _y_max + _y_pad], showgrid=True, zeroline=False)
+                show_chart(fig_l, width="stretch", config=PLOTLY_CONFIG)
         else:
             empty_state("Todavía no hay curva de rendimiento", "Agrega transacciones con fecha y aquí verás cómo ha evolucionado tu portafolio.", "📈")
 
-    CHART_COLORS = [C_BLUE,C_GREEN,C_GOLD,C_PURPLE,
-                    C_ORANGE,C_PINK,C_CYAN,C_GREEN_MD,
-                    C_GOLD_LT,C_PURPLE_LT,C_RED,C_CYAN_LT]
-
     with col_donut:
-        _donut_html = _build_donut_html(df_live, nav, CHART_COLORS)
+        _donut_html = donut_html(df_live, nav, CHART_COLORS, H1 + 2)
         if _donut_html:
             st.markdown(_donut_html, unsafe_allow_html=True)
 
     # ═══════════════════════════════════════════════════════════
-    # SECCIÓN 3: P&L BARRAS + DRIFT
+    # SECCIÓN 3: P&L POR POSICIÓN (barras animadas) + DRIFT
     # ═══════════════════════════════════════════════════════════
+    _pl_rows = []
+    for _, r in df_live.iterrows():
+        t = r["Emisora"]
+        info = _realized_map.get(t, {})
+        real = float(info.get("realized_pnl", 0.0)) + float(info.get("dividends", 0.0))
+        unreal = float(r["P&L $"])
+        _pl_rows.append({"Ticker": t, "Total": unreal + real, "Real": real, "Unreal": unreal,
+                         "Base": float(r["Invertido"]) + float(info.get("cost_sold", 0.0))})
+    _open_set = set(df_live["Emisora"])
+    for t, info in _realized_map.items():                                  # posiciones ya cerradas
+        real = float(info["realized_pnl"]) + float(info.get("dividends", 0.0))
+        if t not in _open_set and info["is_closed"] and abs(real) > 0.01:
+            _pl_rows.append({"Ticker": t, "Total": real, "Real": real, "Unreal": 0.0,
+                             "Base": float(info.get("cost_sold", 0.0))})
+    H2 = int(max(330, min(580, 110 + 27 * len(_pl_rows))))
+
+    tb_l, _tb_r = st.columns([3, 2], gap="small")
+    with tb_l:
+        _pl_mode = st.radio("P&L en", ["$", "%"], key="dash_pnl_mode", horizontal=True, label_visibility="collapsed",
+                            format_func=lambda m: "$  Dólares" if m == "$" else "%  Sobre lo invertido")
     col_bar, col_drift_c = st.columns([3, 2], gap="small")
 
     with col_bar:
-        # ── Combinar P&L abierto + realizado para cada ticker ────
-        # Posiciones abiertas: P&L no realizado actual
-        pnl_rows = []
-        for _, r in df_live.iterrows():
-            t = r["Emisora"]
-            unreal = r["P&L $"]
-            real   = _realized_map.get(t, {}).get("realized_pnl", 0.0)
-            pnl_rows.append({
-                "Ticker": t, "No realizado": unreal,
-                "Realizado": real, "Total": unreal + real,
-            })
-        # Posiciones totalmente cerradas (no están en df_live)
-        open_set = set(df_live["Emisora"])
-        for t, info in _realized_map.items():
-            if t not in open_set and info["is_closed"] and abs(info["realized_pnl"]) > 0.01:
-                pnl_rows.append({
-                    "Ticker": t, "No realizado": 0.0,
-                    "Realizado": info["realized_pnl"],
-                    "Total": info["realized_pnl"],
-                })
-
-        df_pnl = pd.DataFrame(pnl_rows).sort_values("Total")
-
-        fig_b = go.Figure()
-        # P&L no realizado — barra principal, colores sólidos Apple
-        _unr_colors = [C_GREEN if v >= 0 else C_RED for v in df_pnl["No realizado"]]
-        fig_b.add_trace(go.Bar(
-            name="No realizado",
-            x=df_pnl["Ticker"], y=df_pnl["No realizado"],
-            marker=dict(
-                color=_unr_colors,
-                opacity=0.92,
-                line=dict(width=0),
-                cornerradius=4,
-            ),
-            hovertemplate="<b>%{x}</b><br>No realizado: <b>$%{y:+,.2f}</b><extra></extra>",
-        ))
-        # P&L realizado — semitransparente encima
-        if df_pnl["Realizado"].abs().sum() > 0:
-            _rel_colors = [f"rgba({RGB_GREEN},0.55)" if v >= 0 else f"rgba({RGB_RED},0.55)"
-                           for v in df_pnl["Realizado"]]
-            fig_b.add_trace(go.Bar(
-                name="Realizado (ventas)",
-                x=df_pnl["Ticker"], y=df_pnl["Realizado"],
-                marker=dict(color=_rel_colors, line=dict(width=0), cornerradius=4),
-                hovertemplate="<b>%{x}</b><br>Realizado: <b>$%{y:+,.2f}</b><extra></extra>",
-            ))
-
-        # Valor total encima de cada barra
-        for _, _row in df_pnl.iterrows():
-            _tot = _row["Total"]
-            if abs(_tot) > 0.5:
-                fig_b.add_annotation(
-                    x=_row["Ticker"], y=_tot,
-                    text=f"${_tot:+.0f}",
-                    showarrow=False, yanchor="bottom" if _tot >= 0 else "top",
-                    yshift=4 if _tot >= 0 else -4,
-                    font=dict(size=9, color=C_MUTED, family=FONT_MONO_NAME),
-                )
-
-        fig_b.update_layout(
-            **_pl(),
-            paper_bgcolor=C_BG,
-            plot_bgcolor=C_BG,
-            barmode="stack",
-            bargap=0.32,
-            title=dict(text="P&L por posición",
-                       font=dict(size=11, color=C_DIM, family=FONT_MONO_NAME), x=0),
-            height=308, margin=dict(t=40, b=20, l=8, r=10),
-            legend=dict(orientation="h", y=1.08, x=0,
-                        font=dict(size=10, color=C_MUTED),
-                        bgcolor=f"rgba({RGB_BLACK},0)"),
-            hovermode="x unified",
-        )
-        fig_b.update_xaxes(showgrid=False, zeroline=False,
-                           tickfont=dict(size=10, color=C_MUTED, family=FONT_MONO_NAME),
-                           tickcolor=f"rgba({RGB_TEXT},0.05)")
-        fig_b.update_yaxes(showgrid=True, gridcolor=f"rgba({RGB_TEXT},0.04)",
-                           zeroline=True, zerolinecolor=f"rgba({RGB_TEXT},0.12)",
-                           tickfont=dict(size=9, color=C_DIM, family=FONT_MONO_NAME),
-                           tickprefix="$")
-        show_chart(fig_b, width="stretch", config=PLOTLY_CONFIG)
+        _pl_html = pnl_list_html(_pl_rows, _pl_mode, H2 + 2)
+        if _pl_html:
+            st.markdown(_pl_html, unsafe_allow_html=True)
+        else:
+            empty_state("Sin P&L que mostrar", "Cuando tengas posiciones con precio verás aquí cuánto aporta cada una.", "💹")
 
     with col_drift_c:
         df_dr = df_live[df_live["Drift"].abs() > 0.001]
@@ -715,25 +427,17 @@ def tab_dashboard() -> None:
                 textfont=dict(size=10, color=C_TEXT2, family=FONT_MONO_NAME),
             ))
             fig_dr.update_layout(
-                **_pl(),
-                paper_bgcolor=C_BG,
-                plot_bgcolor=C_BG,
                 title=dict(text=f"Drift vs objetivo · <span style='color:{C_ORANGE}'>■</span> sobra "
-                                f"· <span style='color:{C_BLUE}'>■</span> falta",
-                           font=dict(size=11, color=C_DIM, family=FONT_MONO_NAME), x=0),
-                height=308, margin=dict(t=40, b=20, l=60, r=20),
-                showlegend=False,
-                hovermode="y unified",
+                                f"· <span style='color:{C_BLUE}'>■</span> falta"),
+                height=H2 + 2, margin=dict(t=44, b=20, l=60, r=20),
+                showlegend=False, hovermode="y unified",
             )
-            fig_dr.update_xaxes(showgrid=True, gridcolor=f"rgba({RGB_TEXT},0.04)",
-                                zeroline=True, zerolinecolor=f"rgba({RGB_TEXT},0.25)",
-                                tickfont=dict(size=9, color=C_DIM, family=FONT_MONO_NAME),
+            fig_dr.update_xaxes(showgrid=True, zeroline=True, zerolinecolor=f"rgba({RGB_TEXT},0.25)",
                                 ticksuffix="pp", range=[-_dr_max, _dr_max])
-            fig_dr.update_yaxes(showgrid=False, zeroline=False,
-                                tickfont=dict(size=10, color=C_MUTED, family=FONT_MONO_NAME))
+            fig_dr.update_yaxes(showgrid=False, zeroline=False)
             show_chart(fig_dr, width="stretch", config=PLOTLY_CONFIG)
         else:
-            st.info("Configura target weights para ver el drift.")
+            empty_state("Define tus pesos objetivo", "En Rebalanceo → Mis pesos objetivo puedes fijarlos y aquí verás cuánto te desvías de cada uno.", "🎯")
 
     # ═══════════════════════════════════════════════════════════
     # ═══════════════════════════════════════════════════════════

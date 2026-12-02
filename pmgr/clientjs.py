@@ -6,13 +6,17 @@ idempotente: si el script se vuelve a cargar, reemplaza al anterior en lugar de 
 
 from __future__ import annotations
 
+import inspect
 import json
 
+import streamlit as st
 import streamlit.components.v1 as components
 
 _JS = r"""
 (function () {
-  var P = window.parent, D, CFG = __CFG__;
+  var CFG = __CFG__;
+  // "main": el script corre en la propia página de la app (st.html); "iframe": corre en un iframe y actúa sobre su padre
+  var P = CFG.mode === 'iframe' ? window.parent : window, D;
   try { D = P.document; } catch (e) { return; }
   var S = (P.__pm = P.__pm || {});
   if (S.obs) { try { S.obs.disconnect(); } catch (e) {} }
@@ -113,7 +117,21 @@ _JS = r"""
 """
 
 
+def _html_runs_js() -> bool:
+    """Las versiones nuevas de Streamlit traen `st.html(..., unsafe_allow_javascript=True)` y marcan
+    `components.v1.html` como obsoleto (se retirará): se usa lo nuevo si existe y lo viejo si no."""
+    try:
+        return "unsafe_allow_javascript" in inspect.signature(st.html).parameters
+    except Exception:
+        return False
+
+
 def inject_client_js(private: bool = False, countup: bool = True) -> None:
-    """Carga el script del cliente (ocupa 0 px). Cambia solo cuando cambia la configuración."""
-    cfg = json.dumps({"private": bool(private), "countup": bool(countup)})
-    components.html("<script>" + _JS.replace("__CFG__", cfg) + "</script>", height=0)
+    """Carga el script del cliente (no ocupa espacio). Cambia solo cuando cambia la configuración."""
+    mode = "main" if _html_runs_js() else "iframe"
+    cfg = json.dumps({"private": bool(private), "countup": bool(countup), "mode": mode})
+    script = _JS.replace("__CFG__", cfg)
+    if mode == "main":
+        st.html('<span class="pm-js-host"></span><script>' + script + '</script>', unsafe_allow_javascript=True)
+    else:
+        components.html("<script>" + script + "</script>", height=0)

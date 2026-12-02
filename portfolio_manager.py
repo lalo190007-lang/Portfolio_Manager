@@ -208,6 +208,7 @@ _KEEP_WIDGETS = {
     "opt_strategy": "SmartCluster", "opt_maxw": 25, "opt_extra": "", "opt_locked": [],
     "opt_keep_all": True, "opt_limit_n": False, "opt_stability": "Moderado",
     "reb_min_hold": 30,
+    "dash_range": "MAX", "dash_pnl_mode": "$",
 }
 
 
