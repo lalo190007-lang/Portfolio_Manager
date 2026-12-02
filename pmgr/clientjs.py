@@ -82,24 +82,26 @@ _JS = r"""
   }
 
   // ── Barra de resumen fija ──
-  // `position: sticky` dependía de cómo cada versión de Streamlit apila los bloques y en algunas se encimaba con el
-  // título. Ahora la barra se queda en su lugar y, al bajar, pasa a `position: fixed` justo bajo el encabezado; su
-  // hueco en el flujo se conserva (así nada salta) y con z-index alto siempre queda por encima del contenido.
-  var FIX = ['position', 'top', 'left', 'width', 'zIndex', 'margin', 'boxSizing'];
+  // La barra original NO se toca (se queda en el flujo, sin sticky ni fixed). Al bajar y salir de la pantalla, se muestra
+  // una copia en <body> con fondo opaco, fija bajo el encabezado y por encima de todo; al subir, la copia se oculta.
   function sticky() {
-    var bar = D.querySelector('.pm-sticky');
-    if (!bar) return;
-    var slot = bar.closest('[data-testid="stElementContainer"]') || bar.parentElement;
+    var bar = D.querySelector('.pm-sticky:not(#pm-sticky-clone)');
+    var clone = D.getElementById('pm-sticky-clone');
+    if (!bar) { if (clone) clone.style.display = 'none'; return; }
+    if (!clone) {
+      clone = D.createElement('div'); clone.id = 'pm-sticky-clone'; clone.className = 'pm-sticky';
+      clone.setAttribute('aria-hidden', 'true'); D.body.appendChild(clone);
+    }
     var hdr = D.querySelector('[data-testid="stHeader"]');
-    var top = (hdr ? hdr.getBoundingClientRect().height : 56) + 4;
-    var fixed = bar.style.position === 'fixed';
-    if (!fixed) slot.style.minHeight = (bar.offsetHeight + 12) + 'px';
-    var r = slot.getBoundingClientRect();
-    if (r.top < top) {
-      bar.style.position = 'fixed'; bar.style.top = top + 'px'; bar.style.left = r.left + 'px';
-      bar.style.width = r.width + 'px'; bar.style.zIndex = '1000'; bar.style.margin = '0'; bar.style.boxSizing = 'border-box';
-    } else if (fixed) {
-      for (var i = 0; i < FIX.length; i++) bar.style[FIX[i]] = '';
+    var top = (hdr ? hdr.getBoundingClientRect().height : 56) + 1;
+    var r = bar.getBoundingClientRect();
+    if (r.bottom < top && r.width > 0) {
+      if (clone.innerHTML !== bar.innerHTML) clone.innerHTML = bar.innerHTML;
+      var st = clone.style;
+      st.cssText = 'position:fixed;display:flex;margin:0;box-sizing:border-box;z-index:2147483000;top:' + top + 'px;left:' +
+        r.left + 'px;width:' + r.width + 'px;';
+    } else {
+      clone.style.display = 'none';
     }
   }
   if (S.stickyFn) {

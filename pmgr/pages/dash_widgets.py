@@ -131,15 +131,23 @@ def _chip(label_html: str, value: str, color: str, frac: float, d: int) -> str:
 
 
 def _tile(label: str, value: str, sub: str, color: str, d: int, extra: str = "") -> str:
-    return (f'<div class="pm-tile" style="--c:{color};--d:{d}ms;"><span class="pm-tile-k">{label}</span>'
+    return (f'<div class="pm-tile" style="--c:{color};--d:{d}ms;"><div class="pm-tile-main"><span class="pm-tile-k">{label}</span>'
             f'<span class="pm-serif pm-tile-v" style="color:{color};">{value}</span>'
-            f'<span class="pm-tile-s" style="color:{color};">{sub}</span>{extra}</div>')
+            f'<span class="pm-tile-s" style="color:{color};">{sub}</span></div>'
+            f'<div class="pm-tile-viz">{extra}</div></div>')
+
+
+def _mini(label: str, value: str, color: str, frac: float | None = None) -> str:
+    bar = (f'<i style="width:{max(3.0, min(100.0, frac * 100)):.0f}%;background:{color};"></i>'
+           if frac is not None else "<i></i>")
+    return f'<span class="pm-mini"><em>{label}</em>{bar}<b style="color:{color};">{value}</b></span>'
 
 
 def hero_html(*, nav: float, fx: float, cost_total: float, cash: float | None, day_label: str,
               daily_usd: float, daily_pct: float, total_pnl: float, total_ret: float, bench: str,
               alpha_today: float, bench_today: float, risk: dict, n_pos: int,
-              movers: tuple | None, spark_values=None) -> str:
+              movers: tuple | None, spark_values=None, contrib: list | None = None,
+              pnl_parts: tuple | None = None) -> str:
     """Portada: valor, mini-gráfica de los últimos 90 días, tres cifras clave y medidores de riesgo."""
     up = daily_usd >= 0
     glow = C_GREEN if up else C_RED
@@ -168,15 +176,23 @@ def hero_html(*, nav: float, fx: float, cost_total: float, cash: float | None, d
                    if spark else '<div class="pm-hero2-spark"></div>')
 
     mx = max(abs(daily_pct), abs(bench_today), 1e-9)
-    vs = (f'<span class="pm-vs"><span class="pm-vs-r"><em>Tú</em><i style="width:{abs(daily_pct) / mx * 100:.0f}%;'
-          f'background:{_sign_clr(daily_pct)};"></i><b>{daily_pct:+.2%}</b></span>'
-          f'<span class="pm-vs-r"><em>{bench}</em><i style="width:{abs(bench_today) / mx * 100:.0f}%;'
-          f'background:{_sign_clr(bench_today)};"></i><b>{bench_today:+.2%}</b></span></span>')
+    vs = (_mini("Tú", f"{daily_pct:+.2%}", _sign_clr(daily_pct), abs(daily_pct) / mx)
+          + _mini(html.escape(bench), f"{bench_today:+.2%}", _sign_clr(bench_today), abs(bench_today) / mx)
+          + _mini("Dif.", f"{alpha_today * 100:+.2f} pts", _sign_clr(alpha_today), None))
+    day_viz = ""
+    if contrib:                       # [(ticker, $ del día)] ya ordenado de mayor a menor aporte absoluto
+        cm = max(abs(v) for _, v in contrib) or 1e-9
+        day_viz = "".join(_mini(html.escape(str(t)), _money(v, True), _sign_clr(v), abs(v) / cm) for t, v in contrib)
+    pnl_viz = ""
+    if pnl_parts:                     # (no realizado, realizado, dividendos)
+        pm_ = max(abs(x) for x in pnl_parts) or 1e-9
+        pnl_viz = "".join(_mini(k, _money(v, True), _sign_clr(v), abs(v) / pm_)
+                          for k, v in zip(("No realizado", "Realizado", "Dividendos"), pnl_parts))
     tiles = "".join([
         _tile(html.escape(day_label), f"{_arrow(daily_usd)} {_money(abs(daily_usd))}", f"{daily_pct:+.2%}",
-              _sign_clr(daily_usd), 80),
+              _sign_clr(daily_usd), 80, day_viz),
         _tile("P&amp;L total", f"{_arrow(total_pnl)} {_money(abs(total_pnl))}", f"{total_ret:+.2%} sobre lo invertido",
-              _sign_clr(total_pnl), 160),
+              _sign_clr(total_pnl), 160, pnl_viz),
         _tile(f"vs {bench} hoy", f"{alpha_today:+.2%}", f"{bench}: {bench_today:+.2%}", _sign_clr(alpha_today), 240, vs),
     ])
     sh, av, mdd, v95, beta = (risk.get("sh", 0) or 0), (risk.get("av", 0) or 0), (risk.get("mdd", 0) or 0), \
@@ -223,7 +239,7 @@ def calendar_html(data: dict) -> str:
         else:
             break
     stat = lambda k, v, c=C_TEXT: (f'<div class="pm-cal-st"><span>{k}</span><b style="color:{c};">{v}</b></div>')
-    side = ('<div class="pm-cal-side"><div class="pm-cal-k">RETORNOS MENSUALES</div>'
+    side = ('<div class="pm-cal-side">'
             + stat(f"Año {last_year}", f"{ytd:+.1%}", _sign_clr(ytd))
             + stat("Mejor mes", f"{_MESES[best[1] - 1]} {best[0] % 100:02d} · {best[2]:+.1%}", C_GREEN)
             + stat("Peor mes", f"{_MESES[worst[1] - 1]} {worst[0] % 100:02d} · {worst[2]:+.1%}", C_RED)
@@ -251,7 +267,8 @@ def calendar_html(data: dict) -> str:
         y_ret = float(np.prod([1 + r for r in data[yr].values()]) - 1)
         rows += (f'<div class="pm-cal-row"><span class="pm-cal-y">{yr}</span><div class="pm-cal-tiles">{tiles}</div>'
                  f'<span class="pm-cal-t" style="color:{_sign_clr(y_ret)};">{y_ret:+.1%}</span></div>')
-    return f'<div class="pm-cal">{side}<div class="pm-cal-grid">{rows}</div></div>'
+    return (f'<div class="pm-cal"><div class="pm-cal-k">RETORNOS MENSUALES</div>{side}'
+            f'<div class="pm-cal-grid">{rows}</div></div>')
 
 
 # ─────────────────────────────────────────────────────────────

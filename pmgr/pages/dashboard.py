@@ -294,11 +294,15 @@ def tab_dashboard() -> None:
     if (df_live["Var. Día %"].abs() > 0).any():
         _b, _w = df_live.loc[df_live["Var. Día %"].idxmax()], df_live.loc[df_live["Var. Día %"].idxmin()]
         _mv = ((str(_b["Emisora"]), float(_b["Var. Día %"])), (str(_w["Emisora"]), float(_w["Var. Día %"])))
+    _ctb = sorted(((str(r["Emisora"]), float(r["Var. Día $"])) for _, r in df_live.iterrows()), key=lambda x: -abs(x[1]))
+    _ctb = [x for x in _ctb if abs(x[1]) >= 0.005][:4]
     hero_ph.markdown(hero_html(
         nav=nav, fx=fx, cost_total=cost_total, cash=_cash, day_label=price_day_label(), daily_usd=daily_usd,
         daily_pct=daily_pct, total_pnl=total_pnl, total_ret=total_ret, bench=bench, alpha_today=alpha_today,
         bench_today=bench_today, risk=risk, n_pos=len(df_live), movers=_mv,
-        spark_values=(list(port_c.tail(90).values) if port_c is not None and len(port_c) >= 3 else None)),
+        spark_values=(list(port_c.tail(90).values) if port_c is not None and len(port_c) >= 3 else None),
+        contrib=_ctb,
+        pnl_parts=(float(unrealized_pnl), float(total_realized_pnl), float(_pnl_data.get("total_dividends", 0.0)))),
         unsafe_allow_html=True)
     if _monthly_hero:
         st.markdown(calendar_html(_monthly_hero), unsafe_allow_html=True)
