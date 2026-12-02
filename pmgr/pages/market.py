@@ -67,6 +67,7 @@ from pmgr.theme import (
     RGB_TEXT,
     _pl,
     section,
+    show_chart,
 )
 
 
@@ -460,7 +461,7 @@ def tab_market_overview() -> None:
                 orientation="h", y=-0.18,
             ),
         )
-        st.plotly_chart(_fig_rng, width="stretch", config={"displayModeBar": False})
+        show_chart(_fig_rng, config={"displayModeBar": False})
 
     st.markdown("<br>", unsafe_allow_html=True)
     section("SECTORES S&P 500")

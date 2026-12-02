@@ -38,6 +38,7 @@ from pmgr.theme import (
     RGB_TEXT,
     kpi_card,
     section,
+    empty_state,
 )
 
 
@@ -56,7 +57,7 @@ def tab_thesis() -> None:
     )
 
     if hdf.empty:
-        st.info("Agrega posiciones en Portfolio Editor para gestionar tus tesis.")
+        empty_state("Sin posiciones para documentar", "Agrega una posición en Portfolio y podrás escribir por qué la compraste y cuándo revisarla.", "📝", "Portfolio → Nueva transacción")
         return
 
     tickers  = hdf["Ticker"].unique().tolist()

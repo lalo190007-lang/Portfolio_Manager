@@ -2,6 +2,7 @@
 
 import os
 import json
+import contextlib
 import warnings
 import traceback
 from datetime import datetime, timedelta, date
@@ -14,6 +15,8 @@ import streamlit as st
 import yfinance as yf
 import requests
 from io import StringIO
+
+from pmgr.glossary import wrap as _gl_wrap
 
 
 
@@ -470,6 +473,91 @@ hr { border-color: var(--border) !important; }
 }
 .pm-serif { font-family: var(--serif) !important; font-variant-numeric: lining-nums tabular-nums;
             font-variation-settings: 'opsz' 144; }
+/* ── Glosario: explicación al pasar el cursor ─────────────── */
+.pm-gl {
+    position: relative; cursor: help; outline: none;
+    border-bottom: 1px dotted var(--muted-2);
+}
+.pm-gl::after {
+    content: attr(data-tip);
+    position: absolute; left: 0; top: calc(100% + 8px); z-index: 2000;
+    width: max-content; max-width: min(280px, 70vw);
+    padding: 9px 12px; border-radius: var(--radius-sm);
+    background: var(--card-hi); border: 1px solid var(--border-hi);
+    box-shadow: 0 10px 28px rgba(0,0,0,0.45);
+    color: var(--text); font-family: var(--sans); font-size: 0.78rem; font-weight: 400;
+    line-height: 1.45; letter-spacing: 0; text-transform: none; text-align: left; white-space: normal;
+    opacity: 0; transform: translateY(-3px); pointer-events: none;
+    transition: opacity .15s ease, transform .15s ease;
+}
+.pm-gl:hover::after, .pm-gl:focus::after { opacity: 1; transform: none; }
+/* el tooltip debe quedar por encima de las tarjetas vecinas (cada columna es su propio contexto de apilado) */
+[data-testid="stColumn"]:has(.pm-gl:hover), [data-testid="stColumn"]:has(.pm-gl:focus),
+[data-testid="stHorizontalBlock"]:has(.pm-gl:hover), [data-testid="stElementContainer"]:has(.pm-gl:hover),
+[data-testid="stHorizontalBlock"]:has(.pm-gl:focus), [data-testid="stElementContainer"]:has(.pm-gl:focus) {
+    position: relative; z-index: 3000;
+}
+.pm-card { overflow: visible; }
+.pm-card::before { top: 10px; bottom: 10px; border-radius: 2px; }
+
+/* ── Barra de resumen fija ────────────────────────────────── */
+.pm-sticky {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 4px 18px;
+    padding: 8px 14px; margin: 0 0 12px;
+    background: rgba(12,14,13,0.96); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    border: 1px solid var(--border-hi); border-radius: var(--radius);
+    font-family: var(--mono); font-size: 0.74rem; color: var(--text-2);
+    box-shadow: 0 6px 20px rgba(0,0,0,0.35);
+}
+.pm-sticky .pm-st-k { color: var(--text-dim); font-size: 0.58rem; letter-spacing: 0.16em; text-transform: uppercase; margin-right: 6px; }
+.pm-sticky .pm-st-v { color: var(--text); font-weight: 600; }
+.pm-sticky .pm-st-sep { width: 1px; height: 16px; background: var(--border-hi); }
+.pm-sticky .pm-st-dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; margin-right: 6px; }
+.pm-sticky .pm-st-r { margin-left: auto; }
+@media (max-width: 640px) {
+    .pm-sticky { gap: 2px 12px; padding: 6px 10px; font-size: 0.68rem; }
+    .pm-sticky .pm-st-hide-sm, .pm-sticky .pm-st-sep { display: none; }
+}
+[data-testid="stElementContainer"]:has(.pm-sticky), [data-testid="stFragment"]:has(> * .pm-sticky) {
+    position: sticky; top: 3.3rem; z-index: 990;
+}
+
+/* ── Estados vacíos y de carga ────────────────────────────── */
+.pm-empty {
+    display: flex; flex-direction: column; align-items: center; text-align: center;
+    padding: 34px 20px; margin: 8px 0 16px;
+    border: 1px dashed var(--border-hi); border-radius: var(--radius-lg);
+    background: radial-gradient(520px 160px at 50% 0%, rgba(227,178,60,0.05), transparent 70%), var(--card);
+}
+.pm-empty-ic { font-size: 1.9rem; line-height: 1; margin-bottom: 10px; opacity: 0.9; }
+.pm-empty-t { font-family: var(--serif); font-size: 1.25rem; font-weight: 500; color: var(--text); margin-bottom: 4px; }
+.pm-empty-s { font-size: 0.86rem; color: var(--text-2); max-width: 520px; line-height: 1.5; }
+.pm-empty-h { margin-top: 12px; font-family: var(--mono); font-size: 0.68rem; letter-spacing: 0.12em;
+              text-transform: uppercase; color: var(--accent); }
+@keyframes pm-shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+.pm-skel-row { display: grid; gap: 12px; margin: 6px 0 14px; }
+.pm-skel {
+    height: 86px; border-radius: var(--radius); border: 1px solid var(--border);
+    background: linear-gradient(90deg, var(--card) 25%, var(--card-hi) 50%, var(--card) 75%);
+    background-size: 200% 100%; animation: pm-shimmer 1.4s linear infinite;
+}
+.pm-skel.chart { height: 280px; border-radius: var(--radius-lg); }
+.pm-skel-msg { font-family: var(--mono); font-size: 0.7rem; letter-spacing: 0.14em; text-transform: uppercase;
+               color: var(--text-dim); margin: 4px 0 8px; }
+[data-testid="stSpinner"] { color: var(--text-2); font-family: var(--mono); font-size: 0.8rem; }
+[data-testid="stSpinner"] svg, [data-testid="stSpinner"] i { color: var(--accent); }
+@media (prefers-reduced-motion: reduce) { .pm-skel { animation: none; } .pm-gl::after { transition: none; } }
+
+/* ── Cliente: el iframe de scripts no ocupa espacio ───────── */
+[data-testid="stElementContainer"]:has(iframe[height="0"]) {
+    height: 0 !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important;
+    overflow: hidden; line-height: 0; position: absolute;
+}
+
+/* ── Modo privado (sin montos): tablas ocultas ────────────── */
+html[data-pm-private="1"] [data-testid="stDataFrame"], html[data-pm-private="1"] [data-testid="stDataEditor"] {
+    filter: blur(7px); pointer-events: none; user-select: none; position: relative;
+}
 </style>
 """
 
@@ -554,7 +642,7 @@ def kpi_card(label: str, value: str, sub: str = "", accent: str = "") -> None:
     elif accent == C_GOLD: _cls = "pm-card-amber"
     st.markdown(f"""
     <div class="pm-card {_cls}">
-        <div class="pm-card-label">{label}</div>
+        <div class="pm-card-label">{_gl_wrap(label)}</div>
         <div class="pm-card-value" style="{accent_style}">{value}</div>
         {"<div class='pm-card-sub'>" + sub + "</div>" if sub else ""}
     </div>
@@ -562,7 +650,7 @@ def kpi_card(label: str, value: str, sub: str = "", accent: str = "") -> None:
 
 
 def section(title: str) -> None:
-    st.markdown(f'<div class="section-label">{title}</div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="section-label">{_gl_wrap(title)}</div>', unsafe_allow_html=True)
 
 
 def badge(value: float, fmt: str = ".2%", threshold: float = 0.0) -> str:
@@ -591,6 +679,90 @@ def _pl(*exclude):
     """Return PLOTLY_LAYOUT minus any keys we want to override."""
     skip = _LAYOUT_CONFLICT_KEYS | set(exclude)
     return {k: v for k, v in PLOTLY_LAYOUT.items() if k not in skip}
+
+
+# ─────────────────────────────────────────────────────────────
+# ESTADOS VACÍOS Y DE CARGA
+# ─────────────────────────────────────────────────────────────
+
+def empty_state(title: str, text: str = "", icon: str = "📂", hint: str = "") -> None:
+    """Tarjeta para cuando no hay nada que mostrar: dice qué falta y qué hacer (en vez de un aviso seco)."""
+    st.markdown(
+        f'<div class="pm-empty"><div class="pm-empty-ic">{icon}</div><div class="pm-empty-t">{title}</div>'
+        + (f'<div class="pm-empty-s">{text}</div>' if text else "")
+        + (f'<div class="pm-empty-h">{hint}</div>' if hint else "")
+        + '</div>', unsafe_allow_html=True)
+
+
+def skeleton_html(kind: str = "cards", msg: str = "Cargando…") -> str:
+    """Marcadores animados con la forma de lo que va a aparecer (tarjetas, gráfica o ambos)."""
+    cards = '<div class="pm-skel-row" style="grid-template-columns:repeat(4,minmax(0,1fr));">' + \
+            '<div class="pm-skel"></div>' * 4 + '</div>'
+    chart = '<div class="pm-skel chart"></div>'
+    body = {"cards": cards, "chart": chart, "both": cards + chart}.get(kind, cards)
+    return f'<div class="pm-skel-msg">{msg}</div>{body}'
+
+
+@contextlib.contextmanager
+def loading(msg: str = "Cargando…", kind: str = "cards"):
+    """`with loading("Descargando…"):` muestra marcadores animados mientras se calcula y los quita al terminar."""
+    ph = st.empty()
+    ph.markdown(skeleton_html(kind, msg), unsafe_allow_html=True)
+    try:
+        yield
+    finally:
+        ph.empty()
+
+
+# ─────────────────────────────────────────────────────────────
+# GRÁFICAS — un solo estilo
+# ─────────────────────────────────────────────────────────────
+
+_NO_AXIS_TRACES = ("pie", "sunburst", "treemap", "indicator", "sankey", "funnelarea")
+
+
+def style_figure(fig: go.Figure) -> go.Figure:
+    """
+    Unifica el aspecto de CUALQUIER gráfica: fondo transparente sobre la tarjeta, tipografía, rejilla,
+    título pequeño arriba a la izquierda y leyenda horizontal arriba a la derecha, con el margen
+    superior necesario para que no se encimen. No toca datos, colores de series ni la altura.
+    """
+    lay = fig.layout
+    types = {getattr(t, "type", "") for t in fig.data}
+    has_axes = not (types & set(_NO_AXIS_TRACES))
+    fig.update_layout(paper_bgcolor=f"rgba({RGB_BLACK},0)", plot_bgcolor=f"rgba({RGB_BLACK},0)",
+                      font=dict(family=FONT_MONO_PLOTLY, color=C_MUTED),
+                      hoverlabel=PLOTLY_LAYOUT["hoverlabel"])
+    if lay.colorway is None:
+        fig.update_layout(colorway=PLOTLY_LAYOUT["colorway"])
+    if has_axes:
+        ax = dict(gridcolor=f"rgba({RGB_TEXT},0.05)", zerolinecolor=f"rgba({RGB_TEXT},0.08)",
+                  tickfont=dict(size=10, color=C_MUTED, family=FONT_MONO_NAME), automargin=True)
+        fig.update_xaxes(**ax)
+        fig.update_yaxes(**ax)
+
+    title_txt = lay.title.text if lay.title is not None and lay.title.text else None
+    if title_txt:
+        fig.update_layout(title=dict(text=title_txt, x=0, xanchor="left", y=0.97, yanchor="top", yref="container",
+                                     font=dict(size=12, color=C_TEXT2, family=FONT_MONO_NAME)))
+    named = [t for t in fig.data if getattr(t, "showlegend", None) is not False and getattr(t, "name", None)]
+    legend_on = lay.showlegend is True or (lay.showlegend is None and len(named) >= 2)
+    if legend_on and has_axes:
+        fig.update_layout(legend=dict(orientation="h", x=1, xanchor="right", y=1.0, yanchor="bottom",
+                                      bgcolor=f"rgba({RGB_BLACK},0)", borderwidth=0,
+                                      font=dict(size=11, color=C_TEXT2, family=FONT_MONO_NAME)))
+    m = lay.margin
+    need_top = 14 + (26 if title_txt else 0) + (30 if (legend_on and has_axes) else 0)
+    cur = (m.t if m is not None and m.t is not None else 40)
+    fig.update_layout(margin=dict(t=max(cur, need_top + (14 if title_txt or legend_on else 12))))
+    return fig
+
+
+def show_chart(fig: go.Figure, **kw) -> None:
+    """`st.plotly_chart` con el estilo único de la app (úsalo para TODAS las gráficas)."""
+    kw.setdefault("width", "stretch")
+    kw.setdefault("config", PLOTLY_CONFIG)
+    st.plotly_chart(style_figure(fig), **kw)
 
 
 # ─────────────────────────────────────────────────────────────

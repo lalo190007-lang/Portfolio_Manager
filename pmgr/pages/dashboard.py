@@ -86,6 +86,9 @@ from pmgr.theme import (
     RGB_TEXT,
     _pl,
     section,
+    show_chart,
+    empty_state,
+    loading,
 )
 
 
@@ -184,7 +187,7 @@ def _build_donut_html(df_live: pd.DataFrame, nav: float,
 def tab_dashboard() -> None:
     hdf = holdings_df()
     if hdf.empty:
-        st.info("📂 Agrega posiciones en **Portfolio Editor** para ver el dashboard.")
+        empty_state("Tu dashboard está vacío", "Agrega tu primera compra en Portfolio y aquí verás tu valor, tus ganancias y el pulso del mercado.", "📡", "Portfolio → Nueva transacción")
         return
 
     tickers = hdf["Ticker"].unique().tolist()
@@ -195,7 +198,7 @@ def tab_dashboard() -> None:
     # usar siempre tuple(sorted(...)) para que el caché se comparta
     # entre la sección de alertas y la de Market Pulse.
     _tickers_key = tuple(sorted(tickers))
-    with st.spinner("⚡ Cargando datos de mercado…"):
+    with loading("Cargando datos de mercado…", "both"):
         prices   = fetch_live_prices(tuple(sorted(tickers + [bench])))
         fx       = get_usd_mxn()
         try:
@@ -227,7 +230,7 @@ def tab_dashboard() -> None:
             "P&L $": val - imp,
             "P&L %": (val - imp) / imp if imp > 0 else 0.0,
             "Var. Día %": (price - prev) / prev if prev > 0 else 0.0,
-            "Var. Día $": (price - prev) * shares if prev > 0 else 0.0,
+            "Var. Día $": (price - prev) * shares if (prev > 0 and price > 0) else 0.0,
         })
 
     df_live = pd.DataFrame(rows)
@@ -592,9 +595,9 @@ def tab_dashboard() -> None:
                                gridcolor=f"rgba({RGB_TEXT},0.04)",
                                zeroline=False,
                                tickfont=dict(size=9, color=C_DIM, family=FONT_MONO_NAME))
-            st.plotly_chart(fig_l, width="stretch", config=PLOTLY_CONFIG)
+            show_chart(fig_l, width="stretch", config=PLOTLY_CONFIG)
         else:
-            st.info("Sin datos históricos aún. Agrega transacciones con fecha para ver la curva.")
+            empty_state("Todavía no hay curva de rendimiento", "Agrega transacciones con fecha y aquí verás cómo ha evolucionado tu portafolio.", "📈")
 
     CHART_COLORS = [C_BLUE,C_GREEN,C_GOLD,C_PURPLE,
                     C_ORANGE,C_PINK,C_CYAN,C_GREEN_MD,
@@ -692,7 +695,7 @@ def tab_dashboard() -> None:
                            zeroline=True, zerolinecolor=f"rgba({RGB_TEXT},0.12)",
                            tickfont=dict(size=9, color=C_DIM, family=FONT_MONO_NAME),
                            tickprefix="$")
-        st.plotly_chart(fig_b, width="stretch", config=PLOTLY_CONFIG)
+        show_chart(fig_b, width="stretch", config=PLOTLY_CONFIG)
 
     with col_drift_c:
         df_dr = df_live[df_live["Drift"].abs() > 0.001]
@@ -728,7 +731,7 @@ def tab_dashboard() -> None:
                                 ticksuffix="pp", range=[-_dr_max, _dr_max])
             fig_dr.update_yaxes(showgrid=False, zeroline=False,
                                 tickfont=dict(size=10, color=C_MUTED, family=FONT_MONO_NAME))
-            st.plotly_chart(fig_dr, width="stretch", config=PLOTLY_CONFIG)
+            show_chart(fig_dr, width="stretch", config=PLOTLY_CONFIG)
         else:
             st.info("Configura target weights para ver el drift.")
 

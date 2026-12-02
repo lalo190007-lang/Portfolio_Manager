@@ -198,6 +198,7 @@ def fetch_live_prices(tickers: list[str]) -> dict:
     except Exception:
         pass
 
+    asof_map: dict = {}                 # fecha del último dato de cada precio (para avisar si está viejo)
     needs_today_price: list[str] = []   # tienen prev_close, les falta el precio de hoy
     needs_prev_close:  list[str] = []   # tienen precio de hoy, les falta prev_close
     needs_full:        list[str] = []   # no tienen nada del batch
@@ -219,6 +220,7 @@ def fetch_live_prices(tickers: list[str]) -> dict:
             last_date = vals.index[-1].date()
         except Exception:
             last_date = None
+        asof_map[t] = last_date
 
         if last_date == today_date:
             if len(vals) >= 2:
@@ -275,10 +277,13 @@ def fetch_live_prices(tickers: list[str]) -> dict:
                     prices[t] = {"price": float(vals.iloc[-1]), "prev_close": float(vals.iloc[-1])}
 
     # Pedir solo lo que falta con fast_info (llamadas individuales, no batch)
+    live_ok: set = set()                # precios de hoy obtenidos de verdad con fast_info
     for t in needs_today_price:
         try:
             lp = yf.Ticker(t).fast_info.last_price
             prices[t]["price"] = float(lp) if lp else prices[t]["prev_close"]
+            if lp:
+                live_ok.add(t)
         except Exception:
             prices[t]["price"] = prices[t]["prev_close"]
 
@@ -299,6 +304,9 @@ def fetch_live_prices(tickers: list[str]) -> dict:
         except Exception:
             prices[t] = {"price": 0.0, "prev_close": 0.0}
 
+    # Fecha del dato: con el mercado abierto el precio viene de fast_info (de hoy); si no, la del último bar
+    for t, p_ in prices.items():
+        p_["asof"] = today_date if t in live_ok else asof_map.get(t)
     return prices
 
 

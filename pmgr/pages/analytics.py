@@ -70,6 +70,9 @@ from pmgr.theme import (
     _pl,
     kpi_card,
     section,
+    show_chart,
+    empty_state,
+    loading,
 )
 
 
@@ -80,7 +83,7 @@ from pmgr.theme import (
 def tab_analytics() -> None:
     hdf = holdings_df()
     if hdf.empty:
-        st.info("📂  Agrega posiciones en **Portfolio Editor** primero.")
+        empty_state("Aún no hay posiciones", "Agrega tu primera compra en Portfolio para ver el análisis técnico de tus activos.", "🔍", "Portfolio → Nueva transacción")
         return
 
     bench   = st.session_state.get("benchmark", "SPY")
@@ -95,7 +98,7 @@ def tab_analytics() -> None:
     end_dt   = _today_dt()
     start_dt = end_dt - timedelta(days=365 * n_years)
 
-    with st.spinner("Descargando histórico..."):
+    with loading("Descargando histórico…", "chart"):
         prices_df = fetch_history(
             tickers + [bench],
             start_dt.strftime("%Y-%m-%d"),
@@ -225,7 +228,7 @@ def tab_analytics() -> None:
                                  tickfont=dict(size=9, color=C_DIM, family=FONT_MONO_NAME))
         _sharpe_fig.update_xaxes(showgrid=False,
                                  tickfont=dict(size=9, color=C_DIM, family=FONT_MONO_NAME))
-        st.plotly_chart(_sharpe_fig, width="stretch", config=PLOTLY_CONFIG)
+        show_chart(_sharpe_fig, width="stretch", config=PLOTLY_CONFIG)
     else:
         st.info("Sin precios live para calcular rolling Sharpe.")
 
@@ -305,7 +308,7 @@ def tab_analytics() -> None:
             _fig_bb.update_yaxes(title_text="RSI", row=2, col=1,
                                   range=[0,100], showgrid=False)
             _fig_bb.update_xaxes(showgrid=False)
-            st.plotly_chart(_fig_bb, width="stretch", config=PLOTLY_CONFIG)
+            show_chart(_fig_bb, width="stretch", config=PLOTLY_CONFIG)
 
             # RSI actual
             _rsi_now = float(_rsi14.dropna().iloc[-1]) if not _rsi14.dropna().empty else None
@@ -367,7 +370,7 @@ def tab_analytics() -> None:
                               side="bottom", showgrid=False)
         fig_corr.update_yaxes(tickfont=dict(size=11, color=C_TEXT2, family=FONT_MONO_NAME),
                               showgrid=False, autorange="reversed")
-        st.plotly_chart(fig_corr, width="stretch", config=PLOTLY_CONFIG)
+        show_chart(fig_corr, width="stretch", config=PLOTLY_CONFIG)
 
         # Auto-insight: par más/menos correlacionado
         _pairs = [(corr_cols[i], corr_cols[j], float(corr.iloc[i,j]))
@@ -412,7 +415,7 @@ def tab_analytics() -> None:
             hovertemplate=f"<b>{t}</b>: %{{y:.1f}}<extra></extra>",
         ))
     fig_norm.update_layout(**PLOTLY_LAYOUT, yaxis_title="Base 100", height=400)
-    st.plotly_chart(fig_norm, width="stretch", config=PLOTLY_CONFIG)
+    show_chart(fig_norm, width="stretch", config=PLOTLY_CONFIG)
 
     # ── Contribución al riesgo ────────────────────────────────
     section("CONTRIBUCIÓN AL RIESGO DEL PORTAFOLIO")
@@ -464,7 +467,7 @@ def tab_analytics() -> None:
                 height=340,
                 title=f"Volatilidad del portafolio: {port_vol*100:.1f}% anual",
             )
-            st.plotly_chart(fig_rc, width="stretch", config=PLOTLY_CONFIG)
+            show_chart(fig_rc, width="stretch", config=PLOTLY_CONFIG)
 
     # ── DCA Calculator ────────────────────────────────────────
     section("DCA CALCULATOR — APORTACIÓN PERIÓDICA")
@@ -538,7 +541,7 @@ def tab_analytics() -> None:
             xaxis_title="Años", yaxis_title="Valor portafolio ($)",
             yaxis_tickprefix="$",
         )
-        st.plotly_chart(_fig_dca, width="stretch", config=PLOTLY_CONFIG)
+        show_chart(_fig_dca, width="stretch", config=PLOTLY_CONFIG)
 
         _v50_f = _p50[-1]
         _v10_f = _p10[-1]

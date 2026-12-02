@@ -17,6 +17,7 @@ from io import StringIO
 
 from pmgr.alerts import (
     ALERT_TYPES,
+    _rebalance_alerts,
     fetch_earnings_calendar,
 )
 from pmgr.config import (
@@ -29,11 +30,15 @@ from pmgr.data import (
 from pmgr.engine import (
     holdings_df,
 )
+from pmgr.reminders import (
+    reminder_config,
+)
 from pmgr.theme import (
     C_MUTED,
     C_TEXT,
     FONT_MONO,
     section,
+    empty_state,
 )
 
 
@@ -41,11 +46,47 @@ from pmgr.theme import (
 # ALERTAS — configuración
 # ─────────────────────────────────────────────────────────────
 
+def _render_rebalance_reminder_settings(hdf, tickers: list) -> None:
+    """Cuándo avisarte de que toca revisar el rebalanceo (se muestra en el Dashboard y por Telegram)."""
+    section("RECORDATORIOS DE REBALANCEO")
+    st.caption("Te avisa en el Dashboard (y por Telegram, si lo configuraste) cuando tu portafolio se aleja de "
+               "tus pesos objetivo o llevas mucho tiempo sin operar. Los pesos objetivo se definen en "
+               "Rebalanceo → Mis pesos objetivo.")
+    cfg = reminder_config(st.session_state.get("reb_reminder"))
+    c1, c2, c3 = st.columns([1, 1.3, 1.3], vertical_alignment="bottom")
+    with c1:
+        en = st.toggle("Avisarme", value=cfg["enabled"], key="rr_en")
+    with c2:
+        dr = st.number_input("Desviación mínima (puntos %)", min_value=0.5, max_value=30.0, step=0.5,
+                             value=float(cfg["drift_pts"]), key="rr_dr",
+                             help="Ej: 5 → avisa si una posición está 5 puntos porcentuales arriba o abajo de su objetivo.")
+    with c3:
+        dy = st.number_input("Días sin operar (0 = no avisar)", min_value=0, max_value=365, step=5,
+                             value=int(cfg["days"]), key="rr_dy",
+                             help="Avisa si pasan estos días sin ninguna compra ni venta.")
+    new = {"enabled": bool(en), "drift_pts": float(dr), "days": int(dy)}
+    if new != st.session_state.get("reb_reminder"):
+        st.session_state["reb_reminder"] = new
+    if not en:
+        st.caption("Recordatorios desactivados.")
+    elif not st.session_state.get("target_weights") and not dy:
+        st.caption("Sin pesos objetivo ni días configurados, no hay nada que vigilar.")
+    elif not hdf.empty:
+        now = _rebalance_alerts(hdf, fetch_live_prices(tuple(sorted(tickers))))
+        if now:
+            for a in now:
+                st.markdown(("🟠 " if a["severity"] == "warning" else "🔵 ") + a["message"])
+        else:
+            st.success("Todo en orden: ningún recordatorio activo hoy.")
+
+
 def tab_alerts() -> None:
     """Tab de configuración y monitoreo de alertas."""
     hdf      = holdings_df()
     tickers  = hdf["Ticker"].unique().tolist() if not hdf.empty else []
     alerts   = st.session_state.get("alerts", [])
+
+    _render_rebalance_reminder_settings(hdf, tickers)
 
     section("CONFIGURAR ALERTAS")
     st.caption(
@@ -98,7 +139,7 @@ def tab_alerts() -> None:
     with col_act:
         st.markdown("**📋 Alertas activas:**")
         if not alerts:
-            st.info("Sin alertas configuradas.")
+            empty_state("Aún no tienes alertas", "Crea una con el formulario de la izquierda: precio, RSI, caída desde tu costo o earnings.", "🔔")
         else:
             for i, al in enumerate(alerts):
                 active = al.get("active", True)

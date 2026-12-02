@@ -262,6 +262,8 @@ def init_state() -> None:
         "manual_splits":     [],
         # sector/país que tú clasificas a mano: {TICKER: {"sector": ..., "country": ...}}
         "manual_profiles":   {},
+        # recordatorios de rebalanceo (None = valores por omisión de pmgr.reminders)
+        "reb_reminder":      None,
     }
     for k, v in defaults.items():
         if k not in st.session_state:
@@ -744,6 +746,26 @@ def all_tickers() -> list[str]:
         [st.session_state.get("benchmark", "SPY")]
     ))
     return [t for t in tickers if t.strip()]
+
+
+def portfolio_totals(hdf: pd.DataFrame, prices: dict, txns_adj: pd.DataFrame) -> dict:
+    """Valor, cambio del día y P&L total del portafolio con LA MISMA fórmula del Dashboard
+    (P&L total = no realizado + realizado + dividendos, medido sobre todo lo invertido)."""
+    nav = cost = day = 0.0
+    for _, r in hdf.iterrows():
+        sh, avg = float(r["Shares"]), float(r["AvgCost"])
+        p = prices.get(r["Ticker"], {})
+        price, prev = float(p.get("price", 0) or 0), float(p.get("prev_close", 0) or 0)
+        nav += sh * price
+        cost += sh * avg
+        if price > 0 and prev > 0:
+            day += (price - prev) * sh
+    pn = compute_realized_pnl(txns_adj)
+    total_pnl = (nav - cost) + pn["total_realized"] + pn["total_dividends"]
+    cost_all = cost + sum(v.get("cost_sold", 0.0) for v in pn["by_ticker"].values())
+    return {"nav": nav, "cost_open": cost, "day_usd": day,
+            "day_pct": day / (nav - day) if (nav - day) > 0 else 0.0,
+            "total_pnl": total_pnl, "total_ret": total_pnl / cost_all if cost_all > 0 else 0.0}
 
 
 def recent_purchases(txns: pd.DataFrame, held: list, days: int,

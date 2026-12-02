@@ -36,6 +36,7 @@ from pmgr.theme import (
     RGB_TEXT,
     kpi_card,
     section,
+    show_chart,
 )
 
 _CONC_WARN = 0.40        # un sector/país por encima de esto se marca
@@ -114,9 +115,9 @@ def render_concentration(hdf: pd.DataFrame, returns_df: pd.DataFrame, bench: str
                    "servidores). Clasifícalos a mano abajo: queda guardado en tu portafolio.")
     c1, c2 = st.columns(2)
     with c1:
-        st.plotly_chart(_exposure_bar(sec, "Por sector"), width="stretch", config=PLOTLY_CONFIG)
+        show_chart(_exposure_bar(sec, "Por sector"), width="stretch", config=PLOTLY_CONFIG)
     with c2:
-        st.plotly_chart(_exposure_bar(cty, "Por país de la empresa"), width="stretch", config=PLOTLY_CONFIG)
+        show_chart(_exposure_bar(cty, "Por país de la empresa"), width="stretch", config=PLOTLY_CONFIG)
     alerts = [f"**{k}** pesa **{v:.0%}**" for k, v in list(sec.items()) + list(cty.items())
               if v > _CONC_WARN and not str(k).startswith("Fondos/ETF") and k != "Sin clasificar"]
     if alerts:
@@ -247,6 +248,6 @@ def render_historical_stress(hdf: pd.DataFrame, tickers: list, bench: str, retur
                     "margin": dict(t=24, b=24, l=8, r=12)})
         fig.update_layout(**lay)
         fig.update_xaxes(ticksuffix=" pts")
-        st.plotly_chart(fig, width="stretch", config=PLOTLY_CONFIG)
+        show_chart(fig, width="stretch", config=PLOTLY_CONFIG)
     if detail[pick]["n_proxy"]:
         st.caption(f"{detail[pick]['n_proxy']} activo(s) no existían en ese tramo: su resultado es una estimación (beta × benchmark).")

@@ -64,6 +64,7 @@ from pmgr.theme import (
     RGB_GREEN,
     RGB_TEXT,
     section,
+    empty_state,
 )
 
 
@@ -650,7 +651,7 @@ def tab_editor() -> None:
         with sub_tab_txn:
             txns_df = transactions_df()
             if txns_df.empty:
-                st.info("Sin transacciones. Usa el formulario izquierdo para agregar.")
+                empty_state("Aún no hay transacciones", "Usa el formulario de la izquierda para registrar tu primera compra.", "🧾")
             else:
                 st.caption(f"{len(txns_df)} transacciones registradas")
 

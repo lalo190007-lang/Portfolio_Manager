@@ -45,6 +45,12 @@ from pmgr.storage import (
     _load_github_token,
     _write_credential,
 )
+from pmgr.glossary import (
+    glossary_rows,
+)
+from pmgr.privacy import (
+    is_private,
+)
 from pmgr.theme import (
     C_DIM,
     C_GOLD,
@@ -322,6 +328,18 @@ def _sidebar_settings() -> None:
                            "En la nube usa Secrets: TELEGRAM_BOT_TOKEN y TELEGRAM_CHAT_ID.")
 
 
+def _sidebar_glossary() -> None:
+    """Panel "Glosario": qué significa cada término, con buscador."""
+    with st.sidebar.expander("📖 Glosario"):
+        q = st.text_input("Buscar término", key="gloss_q", placeholder="Sharpe, beta, VaR…",
+                          label_visibility="collapsed").strip().lower()
+        rows = [(t, d) for t, d in glossary_rows() if not q or q in t.lower() or q in d.lower()]
+        if not rows:
+            st.caption("Sin resultados.")
+        for t, d in rows:
+            st.markdown(f"**{t}** — {d}")
+
+
 def sidebar() -> None:
     _compute_rf_rate()
     fx    = get_usd_mxn()
@@ -365,11 +383,16 @@ def sidebar() -> None:
     rf_src = "T-Bill" if str(st.session_state.get("rf_source", "T-Bill")).startswith("T-Bill") else "CETES"
     st.sidebar.caption(f"USD/MXN **${fx:,.2f}** · Libre de riesgo **{rf*100:.2f}%** ({rf_src})")
 
-    if st.sidebar.toggle("⚙️ Configuración (IA, GitHub, tasas)", key="show_settings",
-                         help="Claves de API, respaldo en GitHub y tasa libre de riesgo"):
+    st.sidebar.toggle("🕶 Modo privado (sin montos)", key="private_mode",
+                      help="Oculta los montos en dólares y bloquea las páginas que editan datos (Portfolio, "
+                           "Rebalanceo, Alertas): para enseñar tu portafolio. Es un modo de presentación, no una "
+                           "contraseña. Para abrir la app ya en este modo agrega ?privado=1 al enlace.")
+    if not is_private() and st.sidebar.toggle("⚙️ Configuración (IA, GitHub, tasas)", key="show_settings",
+                                              help="Claves de API, respaldo en GitHub y tasa libre de riesgo"):
         st.sidebar.divider()
         _sidebar_settings()
         _compute_rf_rate()
+    _sidebar_glossary()
 
     st.sidebar.markdown(
         f"<div style='font-size:0.65rem;color:{C_LINE};font-family:{FONT_MONO};"

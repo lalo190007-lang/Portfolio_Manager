@@ -29,6 +29,7 @@ from pmgr.theme import (
     RGB_TEXT,
     kpi_card,
     section,
+    show_chart,
 )
 
 
@@ -83,7 +84,7 @@ def render_attribution(txns: pd.DataFrame, tickers: list, bench: str, first_txn_
                     "margin": dict(t=30, b=30, l=50, r=20)})
         fig.update_layout(**lay)
         fig.update_yaxes(tickprefix="$")
-        st.plotly_chart(fig, width="stretch", config=PLOTLY_CONFIG)
+        show_chart(fig, width="stretch", config=PLOTLY_CONFIG)
 
         d = att.sort_values("Ganancia")
         fig2 = go.Figure()
@@ -100,7 +101,7 @@ def render_attribution(txns: pd.DataFrame, tickers: list, bench: str, first_txn_
                      "title": dict(text="Por posición ($)", font=dict(size=11, color=C_DIM, family=FONT_MONO_NAME), x=0)})
         fig2.update_layout(**lay2)
         fig2.update_xaxes(tickprefix="$")
-        st.plotly_chart(fig2, width="stretch", config=PLOTLY_CONFIG)
+        show_chart(fig2, width="stretch", config=PLOTLY_CONFIG)
 
     st.dataframe(
         att[["Ticker", "Estado", "Comprado", "Ganancia", "Mercado", "Alfa", "Selección", "Tamaño", "Momento"]],

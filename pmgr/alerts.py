@@ -22,8 +22,16 @@ from pmgr.config import (
 from pmgr.data import (
     fetch_events_data,
 )
+from pmgr.engine import (
+    adjusted_transactions_df,
+)
 from pmgr.mktcal import (
     _fmt_dia,
+)
+from pmgr.reminders import (
+    last_trade_date,
+    rebalance_reminders,
+    reminder_config,
 )
 from pmgr.storage import (
     _read_credential,
@@ -160,7 +168,39 @@ def check_alerts(holdings: pd.DataFrame, prices: dict,
                             "severity": "error",
                         })
 
+    triggered.extend(_rebalance_alerts(holdings, prices))
     return triggered
+
+
+def _rebalance_alerts(holdings: pd.DataFrame, prices: dict) -> list[dict]:
+    """Recordatorios de rebalanceo (desviación de tus pesos objetivo y tiempo sin operar)."""
+    cfg = reminder_config(st.session_state.get("reb_reminder"))
+    if not cfg["enabled"] or holdings.empty:
+        return []
+    vals = {str(r["Ticker"]): float(r["Shares"]) * float(prices.get(r["Ticker"], {}).get("price", 0) or 0)
+            for _, r in holdings.iterrows()}
+    nav = sum(vals.values())
+    cur_w = {t: v / nav for t, v in vals.items() if v > 0} if nav > 0 else {}
+    try:
+        last = last_trade_date(adjusted_transactions_df())
+    except Exception:
+        last = None
+    out = []
+    rem = rebalance_reminders(cur_w, st.session_state.get("target_weights") or {}, last, _today_mx(),
+                              cfg["drift_pts"], cfg["days"])
+    drift = [r for r in rem if r["kind"] == "drift"]
+    if drift:
+        det = ", ".join(f"{r['ticker']} {r['diff'] * 100:+.1f} pts" for r in drift[:6])
+        more = f" y {len(drift) - 6} más" if len(drift) > 6 else ""
+        out.append({"ticker": "PORTAFOLIO", "type": "rebalance_drift", "severity": "warning",
+                    "message": f"⚖️ **Rebalanceo:** tu portafolio se desvió de tus pesos objetivo (±{cfg['drift_pts']:g} pts): "
+                               f"{det}{more}. Revisa la página Rebalanceo."})
+    for r in rem:
+        if r["kind"] == "age":
+            out.append({"ticker": "PORTAFOLIO", "type": "rebalance_age", "severity": "info",
+                        "message": f"🗓 **Rebalanceo:** hace **{r['days']} días** que no compras ni vendes "
+                                   f"(última operación: {_fmt_dia(r['last'])}). ¿Toca revisar el portafolio?"})
+    return out
 
 
 def render_alerts_banner(triggered: list[dict]) -> None:

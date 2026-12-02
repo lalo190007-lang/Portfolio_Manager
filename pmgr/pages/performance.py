@@ -81,6 +81,9 @@ from pmgr.theme import (
     RGB_TEXT,
     kpi_card,
     section,
+    show_chart,
+    empty_state,
+    loading,
 )
 
 
@@ -170,7 +173,7 @@ def _render_position_returns(txns: pd.DataFrame, tickers: list[str], bench: str,
                      "xaxis_title": "Días de mercado en cartera" if aligned else None})
         fig.update_layout(**_lay)
         fig.update_yaxes(ticksuffix="%")
-        st.plotly_chart(fig, width="stretch", config=PLOTLY_CONFIG)
+        show_chart(fig, width="stretch", config=PLOTLY_CONFIG)
         st.caption("Línea punteada = posición ya cerrada. El número junto al ticker es su "
                    "rendimiento total.")
 
@@ -236,7 +239,7 @@ def _render_history_error(start_dt, end_dt, tickers: list[str]) -> None:
 def tab_performance() -> None:
     hdf = holdings_df()
     if hdf.empty:
-        st.info("📂  Agrega posiciones en **Portfolio Editor** primero.")
+        empty_state("Aún no hay rendimiento que medir", "Agrega tus compras en Portfolio para comparar tu portafolio contra el mercado.", "📈", "Portfolio → Nueva transacción")
         return
 
     bench   = st.session_state.get("benchmark", "SPY")
@@ -329,7 +332,7 @@ def tab_performance() -> None:
 
     extra_benches = [t.strip().upper() for t in
                      st.session_state.get("extra_bench_input", "").split(",") if t.strip()]
-    with st.spinner("Descargando histórico..."):
+    with loading("Descargando histórico…", "both"):
         all_bench_t = list(dict.fromkeys([bench] + extra_benches))
         prices_df = fetch_history(
             tickers + all_bench_t,
@@ -631,7 +634,7 @@ def tab_performance() -> None:
         ),
     }
     fig_perf.update_layout(**perf_layout, yaxis_title="Valor (Base 100)", height=420)
-    st.plotly_chart(fig_perf, width="stretch", config=PLOTLY_CONFIG)
+    show_chart(fig_perf, width="stretch", config=PLOTLY_CONFIG)
 
     # ── Drawdown ──────────────────────────────────────────────
     section("UNDERWATER — CAÍDAS DESDE MÁXIMOS")
@@ -694,7 +697,7 @@ def tab_performance() -> None:
                         ticksuffix="%",
                         showgrid=True, gridcolor=f"rgba({RGB_TEXT},0.05)")
     fig_dd.update_xaxes(showgrid=False)
-    st.plotly_chart(fig_dd, width="stretch", config=PLOTLY_CONFIG)
+    show_chart(fig_dd, width="stretch", config=PLOTLY_CONFIG)
 
     # Stats row
     _in_dd = curr_dd_val < -0.5
@@ -726,7 +729,7 @@ def tab_performance() -> None:
         fig_rb.update_layout(**PLOTLY_LAYOUT, height=300)
         fig_rb.update_layout(legend=dict(orientation="h", y=1.0, yanchor="bottom", x=0,
                                          bgcolor=f"rgba({RGB_BLACK},0)"))
-        st.plotly_chart(fig_rb, width="stretch", config=PLOTLY_CONFIG)
+        show_chart(fig_rb, width="stretch", config=PLOTLY_CONFIG)
         st.caption(f"Cómo ha cambiado tu exposición a {bench}. Beta arriba de 1 (línea punteada): "
                    "en ese tramo el portafolio amplificaba los movimientos del índice.")
 
@@ -883,4 +886,4 @@ def tab_performance() -> None:
             height=max(200, len(pivot) * 45 + 80),
             coloraxis_showscale=False,
         )
-        st.plotly_chart(fig_heat, width="stretch", config=PLOTLY_CONFIG)
+        show_chart(fig_heat, width="stretch", config=PLOTLY_CONFIG)

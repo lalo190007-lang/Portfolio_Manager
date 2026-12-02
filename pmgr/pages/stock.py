@@ -58,6 +58,8 @@ from pmgr.theme import (
     RGB_TEXT,
     kpi_card,
     section,
+    show_chart,
+    empty_state,
 )
 
 
@@ -68,7 +70,7 @@ from pmgr.theme import (
 def tab_stock_deep_dive() -> None:
     hdf = holdings_df()
     if hdf.empty:
-        st.info("📂  Agrega posiciones en **Portfolio Editor** primero.")
+        empty_state("Aún no hay acciones que analizar", "Agrega una posición en Portfolio y podrás ver su análisis completo aquí.", "🧬", "Portfolio → Nueva transacción")
         return
 
     tickers = hdf["Ticker"].unique().tolist()
@@ -311,7 +313,7 @@ def tab_stock_deep_dive() -> None:
             yaxis3=dict(title="MACD", gridcolor=f"rgba({RGB_TEXT},0.04)", side="right"),
             legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
         )
-        st.plotly_chart(fig, width="stretch", config=PLOTLY_CONFIG)
+        show_chart(fig, width="stretch", config=PLOTLY_CONFIG)
 
     st.markdown("<br>", unsafe_allow_html=True)
 

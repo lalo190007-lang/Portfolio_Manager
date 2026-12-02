@@ -37,6 +37,8 @@ from pmgr.theme import (
     RGB_BLACK,
     RGB_TEXT,
     section,
+    show_chart,
+    empty_state,
 )
 
 _OPS = ["Comprar", "Vender"]
@@ -124,7 +126,7 @@ def render_whatif(hdf: pd.DataFrame, on_adopt=None) -> None:
         if t not in values:
             new_t.add(t)
     if not trades:
-        st.info("Agrega al menos una operación (ticker, compra o venta y monto) para ver el efecto.")
+        empty_state("Arma tu simulación", "Escribe al menos una operación (ticker, compra o venta y monto) y verás cómo cambian tu riesgo y tus pesos.", "🧪")
         return
 
     px_new = fetch_live_prices(tuple(sorted(new_t))) if new_t else {}
@@ -214,7 +216,7 @@ def render_whatif(hdf: pd.DataFrame, on_adopt=None) -> None:
                     "title": dict(text="Pesos antes y después", font=dict(size=11, color=C_DIM, family=FONT_MONO_NAME), x=0)})
         fig.update_layout(**lay)
         fig.update_xaxes(ticksuffix="%")
-        st.plotly_chart(fig, width="stretch", config=PLOTLY_CONFIG)
+        show_chart(fig, width="stretch", config=PLOTLY_CONFIG)
     with c2:
         sb, sa = mb["series"], ma["series"]
         if len(sb) and len(sa):
@@ -231,7 +233,7 @@ def render_whatif(hdf: pd.DataFrame, on_adopt=None) -> None:
                                        font=dict(size=11, color=C_DIM, family=FONT_MONO_NAME), x=0)})
             fig2.update_layout(**lay2)
             fig2.update_yaxes(ticksuffix="%")
-            st.plotly_chart(fig2, width="stretch", config=PLOTLY_CONFIG)
+            show_chart(fig2, width="stretch", config=PLOTLY_CONFIG)
 
     if on_adopt is not None:
         cb, _ = st.columns([1, 2])

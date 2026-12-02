@@ -78,6 +78,18 @@ from pmgr.pages.rebalance import (
 from pmgr.pages.sidebar import (
     sidebar,
 )
+from pmgr.pages.summarybar import (
+    render_summary_bar,
+)
+from pmgr.clientjs import (
+    inject_client_js,
+)
+from pmgr.privacy import (
+    init_private_from_url,
+    is_private,
+    private_css,
+    visible_pages,
+)
 from pmgr.pages.stock import (
     tab_stock_deep_dive,
 )
@@ -98,6 +110,7 @@ inject_css()   # hoja de estilos global: en cada ejecución del script
 
 def main() -> None:
     init_state()
+    init_private_from_url()
     autoload_last_portfolio()
     # Un cambio seguido de st.rerun() no llega al final de main: se guarda aquí
     autosave_portfolio()
@@ -113,6 +126,9 @@ def main() -> None:
 def _main_body() -> None:
     sidebar()
     _keep_widget_state()
+    if is_private():
+        st.markdown(private_css(), unsafe_allow_html=True)
+    inject_client_js(private=is_private())      # animación de cifras, barra fija y modo privado (0 px)
 
     if holdings_df().empty:
         nav = st.navigation([st.Page(_page_onboarding, title="Inicio", icon="👋",
@@ -122,10 +138,11 @@ def _main_body() -> None:
         return
 
     sections: dict[str, list] = {}
-    for i, (section_name, title, icon, fn, path) in enumerate(APP_PAGES):
+    for i, (section_name, title, icon, fn, path) in enumerate(visible_pages(APP_PAGES)):
         sections.setdefault(section_name, []).append(
             st.Page(fn, title=title, icon=icon, url_path=path, default=(i == 0)))
     nav = st.navigation(sections, position="sidebar")
+    render_summary_bar()
     _render_masthead(nav.title)
     render_market_bar()
     nav.run()

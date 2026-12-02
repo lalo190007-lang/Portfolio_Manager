@@ -85,6 +85,8 @@ from pmgr.theme import (
     _pl,
     kpi_card,
     section,
+    show_chart,
+    empty_state,
 )
 
 
@@ -625,7 +627,7 @@ def _render_optimizer_summary(hdf: pd.DataFrame, rf_rate: float) -> None:
                 yaxis=dict(gridcolor=f"rgba({RGB_TEXT},0.04)"),
                 legend=dict(bgcolor=f"rgba({RGB_BLACK},0)", orientation="h", y=-0.25))
             with g1:
-                st.plotly_chart(fig_ef, width="stretch", config=PLOTLY_CONFIG)
+                show_chart(fig_ef, width="stretch", config=PLOTLY_CONFIG)
         if show_cl:
             sc_labels = st.session_state["smart_cluster_labels"]
             sc_mu, sc_vol = st.session_state["smart_cluster_mu"], st.session_state["smart_cluster_vol"]
@@ -645,7 +647,7 @@ def _render_optimizer_summary(hdf: pd.DataFrame, rf_rate: float) -> None:
                 yaxis=dict(gridcolor=f"rgba({RGB_TEXT},0.04)"),
                 legend=dict(bgcolor=f"rgba({RGB_BLACK},0)", orientation="h", y=-0.25))
             with g2:
-                st.plotly_chart(fig_sc, width="stretch", config=PLOTLY_CONFIG)
+                show_chart(fig_sc, width="stretch", config=PLOTLY_CONFIG)
 
         cur_w, _ = _current_weights(hdf, fetch_live_prices(tuple(sorted(hdf["Ticker"].tolist()))))
         min_used = st.session_state.get("opt_min_assets_used", 0)
@@ -684,7 +686,7 @@ def _render_optimizer_summary(hdf: pd.DataFrame, rf_rate: float) -> None:
 def tab_rebalance() -> None:
     hdf = holdings_df()
     if hdf.empty:
-        st.info("📂  Agrega posiciones en **Portfolio** primero.")
+        empty_state("Nada que rebalancear todavía", "Agrega tus posiciones en Portfolio y aquí podrás planear compras y ventas.", "⚖️", "Portfolio → Nueva transacción")
         return
 
     bench   = st.session_state.get("benchmark", "SPY")
@@ -1339,4 +1341,4 @@ def _render_rebalance_result(result: dict, new_capital: float = 0.0,
     fig_ba.update_layout(**_ba_layout)
     st.caption("Pesos de cada activo: hoy vs objetivo")
     fig_ba.update_xaxes(ticksuffix="%")
-    st.plotly_chart(fig_ba, width="stretch", config=PLOTLY_CONFIG)
+    show_chart(fig_ba, width="stretch", config=PLOTLY_CONFIG)
