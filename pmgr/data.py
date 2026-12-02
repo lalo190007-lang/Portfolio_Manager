@@ -15,8 +15,13 @@ import yfinance as yf
 import requests
 from io import StringIO
 
+from pmgr.indicators import (
+    ret_n,
+    rsi_wilder,
+)
 from pmgr.config import (
     CASH_TICKER,
+    _today_mx,
 )
 from pmgr.mktcal import (
     _get_market_status,
@@ -335,8 +340,10 @@ def fetch_pulse_data(tickers: list[str]) -> dict:
 
     # ── 2. Histórico mensual → RSI / SMA20 / retorno 1S / prev_close de respaldo ──
     try:
+        # 6 meses (no 1): el RSI de Wilder necesita historia para converger al mismo valor que
+        # muestran Yahoo/TradingView; el volumen relativo sigue usando solo los últimos 20 días
         hist_1m = yf.download(
-            tickers, period="1mo", interval="1d",
+            tickers, period="6mo", interval="1d",
             auto_adjust=True, prepost=False,
             progress=False, threads=True,
         )
@@ -390,14 +397,9 @@ def fetch_pulse_data(tickers: list[str]) -> dict:
         if not close_1m.empty and t in close_1m.columns:
             cl = close_1m[t].dropna()
             if len(cl) >= 5:
-                chg_1w = float(cl.iloc[-1] / cl.iloc[-5] - 1)
+                chg_1w = ret_n(cl, 5) if len(cl) >= 6 else None
             if len(cl) >= 14:
-                delta = cl.diff()
-                gain  = delta.clip(lower=0).rolling(14).mean()
-                loss  = (-delta.clip(upper=0)).rolling(14).mean()
-                rs    = gain / loss.replace(0, np.nan)
-                rsi_s = 100 - 100 / (1 + rs)
-                v     = rsi_s.iloc[-1]
+                v     = rsi_wilder(cl, 14).iloc[-1]
                 rsi14 = float(v) if not (isinstance(v, float) and np.isnan(v)) else None
             if len(cl) >= 20:
                 sma20       = cl.rolling(20).mean().iloc[-1]
@@ -406,7 +408,7 @@ def fetch_pulse_data(tickers: list[str]) -> dict:
         if not vol_1m.empty and t in vol_1m.columns:
             vl = vol_1m[t].dropna()
             if len(vl) >= 5:
-                avg_v     = vl.iloc[:-1].mean()
+                avg_v     = vl.iloc[-21:-1].mean()          # promedio de los 20 días previos
                 vol_ratio = float(vl.iloc[-1] / avg_v) if avg_v > 0 else None
 
         result[t] = {
@@ -439,9 +441,14 @@ def fetch_range_data(tickers: tuple, period: str) -> pd.DataFrame:
     if not tickers:
         return pd.DataFrame()
     try:
+        _kw = {"period": yf_period}
+        if period == "YTD":
+            # El rendimiento del año se mide contra el ÚLTIMO CIERRE del año anterior; con period="ytd"
+            # la base era el cierre del 2 de enero y se perdía el movimiento de ese primer día.
+            _kw = {"start": f"{_today_mx().year - 1}-12-15"}
         raw = yf.download(
-            list(tickers), period=yf_period, interval="1d",
-            auto_adjust=True, prepost=False, progress=False, threads=True,
+            list(tickers), interval="1d",
+            auto_adjust=True, prepost=False, progress=False, threads=True, **_kw,
         )
         if raw.empty:
             return pd.DataFrame()
@@ -453,6 +460,10 @@ def fetch_range_data(tickers: tuple, period: str) -> pd.DataFrame:
         # Aseguramos que el índice sea DatetimeIndex sin timezone
         if hasattr(df.index, "tz") and df.index.tz is not None:
             df.index = df.index.tz_localize(None)
+        if period == "YTD":
+            prev = df.index[df.index.year < _today_mx().year]
+            if len(prev):
+                df = df[df.index >= prev.max()]        # arranca en el último cierre del año anterior
         return df
     except Exception:
         return pd.DataFrame()
@@ -656,7 +667,9 @@ def _closes_from_download(raw, tickers: list[str]) -> pd.DataFrame:
         if len(tickers) == 1:
             df.columns = [tickers[0]]
     df.index = pd.to_datetime(df.index).tz_localize(None)
-    return df.dropna(how="all", axis=1).dropna(how="all")
+    # Un hueco suelto de Yahoo en un activo (un día sin dato) hacía caer el valor del portafolio y
+    # rebotar al día siguiente. ffill solo rellena DESPUÉS del primer dato (no inventa historia).
+    return df.dropna(how="all", axis=1).ffill().dropna(how="all")
 
 
 def _yf_errors_dict() -> dict | None:
@@ -781,12 +794,23 @@ def clear_history_cache() -> None:
 
 
 @st.cache_data(ttl=300, show_spinner=False)
+def _fetch_usd_mxn() -> float:
+    """Tipo de cambio actual; lanza si Yahoo no responde (así un fallo no se guarda en caché 5 min)."""
+    p = yf.Ticker("USDMXN=X").fast_info.last_price
+    if not p or not (5 < float(p) < 100):          # valor imposible: se trata como fallo
+        raise RuntimeError("USDMXN sin dato")
+    return float(p)
+
+
 def get_usd_mxn() -> float:
+    """USD→MXN. Si Yahoo falla usa el último valor bueno de esta sesión; solo si nunca hubo uno
+    cae a 17.5 (antes siempre inventaba 17.5 aunque el dólar ya estuviera cerca de 20)."""
     try:
-        p = yf.Ticker("USDMXN=X").fast_info.last_price
-        return float(p) if p and p > 0 else 17.5
+        v = _fetch_usd_mxn()
+        st.session_state["_last_fx"] = v
+        return v
     except Exception:
-        return 17.5
+        return float(st.session_state.get("_last_fx", 17.5))
 
 
 def _news_age(ts: int) -> str:
@@ -978,16 +1002,13 @@ def _add_technicals(out: dict, hist: pd.DataFrame) -> None:
     out["sma50"]  = close.rolling(50).mean().iloc[-1] if len(close) >= 50 else None
     out["sma200"] = close.rolling(200).mean().iloc[-1] if len(close) >= 200 else None
 
-    delta = close.diff()
-    gain  = delta.clip(lower=0).rolling(14).mean()
-    loss  = (-delta.clip(upper=0)).rolling(14).mean()
-    rs    = gain / loss.replace(0, np.nan)
-    out["rsi"] = float((100 - 100/(1+rs)).iloc[-1])
+    _rsi = rsi_wilder(close, 14).iloc[-1]
+    out["rsi"] = float(_rsi) if pd.notna(_rsi) else None
 
-    ema12 = close.ewm(span=12).mean()
-    ema26 = close.ewm(span=26).mean()
+    ema12 = close.ewm(span=12, adjust=False).mean()      # EMA recursiva, como los gráficos estándar
+    ema26 = close.ewm(span=26, adjust=False).mean()
     macd_line   = ema12 - ema26
-    signal_line = macd_line.ewm(span=9).mean()
+    signal_line = macd_line.ewm(span=9, adjust=False).mean()
     out["macd"]        = float(macd_line.iloc[-1])
     out["macd_signal"] = float(signal_line.iloc[-1])
     out["macd_hist"]   = float((macd_line - signal_line).iloc[-1])
@@ -1004,10 +1025,10 @@ def _add_technicals(out: dict, hist: pd.DataFrame) -> None:
     out["vol_ratio"] = float(vol_s.iloc[-1] / vmean) if vmean > 0 else 1.0
 
     p = close
-    out["ret_1w"]  = float(p.iloc[-1]/p.iloc[-5]-1)   if len(p)>=5   else None
-    out["ret_1m"]  = float(p.iloc[-1]/p.iloc[-21]-1)  if len(p)>=21  else None
-    out["ret_3m"]  = float(p.iloc[-1]/p.iloc[-63]-1)  if len(p)>=63  else None
-    out["ret_6m"]  = float(p.iloc[-1]/p.iloc[-126]-1) if len(p)>=126 else None
+    out["ret_1w"]  = ret_n(p, 5)        # 5 / 21 / 63 / 126 sesiones (cierre actual vs hace N sesiones)
+    out["ret_1m"]  = ret_n(p, 21)
+    out["ret_3m"]  = ret_n(p, 63)
+    out["ret_6m"]  = ret_n(p, 126)
     out["ret_1y"]  = float(p.iloc[-1]/p.iloc[0]-1)
 
     cum_max = p.cummax()

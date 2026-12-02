@@ -15,6 +15,9 @@ import yfinance as yf
 import requests
 from io import StringIO
 
+from pmgr.indicators import (
+    max_drawdown,
+)
 from pmgr.alerts import (
     check_alerts,
     render_alerts_banner,
@@ -224,7 +227,7 @@ def tab_dashboard() -> None:
             "P&L $": val - imp,
             "P&L %": (val - imp) / imp if imp > 0 else 0.0,
             "Var. Día %": (price - prev) / prev if prev > 0 else 0.0,
-            "Var. Día $": (price - prev) * shares,
+            "Var. Día $": (price - prev) * shares if prev > 0 else 0.0,
         })
 
     df_live = pd.DataFrame(rows)
@@ -249,7 +252,11 @@ def tab_dashboard() -> None:
     daily_pct    = daily_usd / (nav - daily_usd) if (nav - daily_usd) > 0 else 0.0
     unrealized_pnl = nav - cost_total
     total_pnl      = unrealized_pnl + total_realized_pnl + _pnl_data.get("total_dividends", 0.0)
-    total_ret    = total_pnl / cost_total if cost_total > 0 else 0.0
+    # El % se mide sobre TODO lo que has invertido (lo que sigue abierto + el costo de lo que ya
+    # vendiste); antes solo se usaba el costo de las posiciones actuales y, si habías cerrado
+    # posiciones con ganancia, el porcentaje salía inflado.
+    _cost_all = cost_total + sum(v.get("cost_sold", 0.0) for v in _realized_map.values())
+    total_ret    = total_pnl / _cost_all if _cost_all > 0 else 0.0
     alpha_today  = daily_pct - bench_today
 
     # ── Métricas de riesgo (cached) ─────────────────────────
@@ -273,12 +280,11 @@ def tab_dashboard() -> None:
         pr = pr_s.values
         ar = float((1+pr).prod()**(252/max(len(pr),1)) - 1)
         av = float(pr.std() * np.sqrt(252))
-        sh = (ar - rf_t) / av if av > 0 else 0
+        # Sharpe estándar (igual que en Performance): exceso de retorno medio / volatilidad
+        sh = (float(pr.mean()) * 252 - rf_t) / av if av > 0 else 0
         v95  = float(np.percentile(pr, 5))
         cv95 = float(pr[pr<=v95].mean()) if len(pr[pr<=v95]) > 0 else v95
-        cum  = (1+pr).cumprod()
-        dd   = (cum - np.maximum.accumulate(cum)) / np.maximum.accumulate(cum)
-        mdd  = float(dd.min())
+        mdd  = max_drawdown(pd.Series(pr))
         beta = None
         if bench_t in h.columns:
             both = pd.concat([pr_s.rename("p"), h[bench_t].pct_change().rename("b")],

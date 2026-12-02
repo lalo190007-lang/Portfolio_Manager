@@ -15,6 +15,10 @@ import yfinance as yf
 import requests
 from io import StringIO
 
+from pmgr.indicators import (
+    downside_deviation,
+    max_drawdown,
+)
 from pmgr.config import (
     CASH_TICKER,
     TRADING_DAYS,
@@ -76,17 +80,14 @@ def compute_performance_metrics(returns: pd.Series, rf_annual: float = 0.0) -> d
               if returns.std() > 0 else 0.0)
 
     # ── Drawdown ──────────────────────────────────────────────────
-    cum    = (1 + returns).cumprod()
-    peak   = cum.cummax()
-    dd     = (cum - peak) / peak
-    max_dd = dd.min()
+    max_dd = max_drawdown(returns)       # cuenta el capital inicial como primer máximo
 
     # ── Calmar — solo fiable con ≥ 1 año ─────────────────────────
     calmar = ann_return / abs(max_dd) if max_dd != 0 else 0.0
 
     # ── Sortino ───────────────────────────────────────────────────
-    downside    = returns[returns < rf_daily]
-    sortino_vol = downside.std() * np.sqrt(TRADING_DAYS) if len(downside) > 1 else ann_vol
+    # Desviación a la baja de Sortino: raíz del promedio de min(r − rf, 0)² sobre TODOS los días
+    sortino_vol = downside_deviation(returns, rf_daily)
     sortino     = (ann_return - rf_annual) / sortino_vol if sortino_vol > 0 else 0.0
 
     # ── Win rate, VaR, CVaR ───────────────────────────────────────
@@ -614,35 +615,57 @@ def compute_cash_balance(txns: pd.DataFrame) -> float | None:
     return cash
 
 
-def compute_money_summary(txns: pd.DataFrame, current_nav: float) -> dict:
-    """Aportado, retirado, dividendos y ganancia total del portafolio (en USD)."""
+def _fx_rate_at(fx: "pd.Series | None", d) -> float:
+    """Tipo de cambio (USD→MXN) vigente en la fecha `d`: el último dato hasta ese día
+    (o el primero disponible si la fecha es anterior al historial). Sin serie → 1.0."""
+    if fx is None or len(fx) == 0:
+        return 1.0
+    s = fx.dropna()
+    if s.empty:
+        return 1.0
+    v = s.asof(pd.Timestamp(d))
+    return float(s.iloc[0] if pd.isna(v) else v)
+
+
+def compute_money_summary(txns: pd.DataFrame, current_nav: float,
+                          fx: "pd.Series | None" = None, fx_now: float | None = None) -> dict:
+    """Aportado, retirado, dividendos y ganancia total del portafolio.
+    En USD; con `fx` (serie USD/MXN por fecha) todo se mide en PESOS: cada compra, venta y
+    dividendo se convierte al tipo de cambio de SU fecha y el valor actual al de hoy, así la
+    ganancia en pesos incluye lo que ganaste o perdiste por el tipo de cambio (antes se
+    multiplicaba todo por el tipo de cambio de hoy, que no es lo que realmente aportaste)."""
     buys = sells = divs = 0.0
     held: dict[str, float] = {}
     for _, r in (_sort_txns(txns).iterrows() if not txns.empty else []):
         t, sh, px, tp = r["Ticker"], float(r["Shares"]), float(r["Price"]), r["Type"]
+        k = _fx_rate_at(fx, r["Date"])
         if tp == "BUY":
-            buys += sh * px; held[t] = held.get(t, 0) + sh
+            buys += sh * px * k; held[t] = held.get(t, 0) + sh
         elif tp == "SELL":
-            sells += sh * px; held[t] = max(0.0, held.get(t, 0) - sh)
+            sold = min(sh, held.get(t, 0.0))            # igual que el P&L realizado: no vendes más de lo que hay
+            sells += sold * px * k; held[t] = held.get(t, 0.0) - sold
         elif tp == "DIVIDEND":
-            divs += _txn_amount(sh, px)
+            divs += _txn_amount(sh, px) * k
         elif tp == "ADJUSTMENT":
-            delta = (sh - held.get(t, 0)) * px      # corrección valorada al costo informado
+            delta = (sh - held.get(t, 0)) * px * k      # corrección valorada al costo informado
             if delta >= 0: buys += delta
             else:          sells -= delta
             held[t] = sh
+    nav = current_nav * ((fx_now if fx_now else _fx_rate_at(fx, _today_mx())) if fx is not None else 1.0)
     return {"buys": buys, "sells": sells, "dividends": divs,
             "net_contrib": buys - sells,
-            "gain": current_nav + sells + divs - buys,
-            "xirr": compute_xirr(txns, current_nav)}
+            "gain": nav + sells + divs - buys,
+            "nav": nav,
+            "xirr": compute_xirr(txns, current_nav, fx=fx, fx_now=fx_now)}
 
 
 def compute_xirr(txns: pd.DataFrame, current_nav: float,
-                 as_of: date | None = None) -> float | None:
+                 as_of: date | None = None,
+                 fx: "pd.Series | None" = None, fx_now: float | None = None) -> float | None:
     """
     Rendimiento ponderado por dinero (XIRR anual): toma en cuenta CUÁNDO y
     CUÁNTO aportaste. Compras = salida de dinero, ventas/dividendos = entrada,
-    valor actual del portafolio = entrada final.
+    valor actual del portafolio = entrada final. Con `fx`, en pesos (flujos al tipo de cambio de su fecha).
     """
     if txns.empty or current_nav <= 0:
         return None
@@ -652,16 +675,19 @@ def compute_xirr(txns: pd.DataFrame, current_nav: float,
     held: dict[str, float] = {}
     for _, r in _sort_txns(txns).iterrows():
         d, t, sh, px, tp = r["Date"].date(), r["Ticker"], float(r["Shares"]), float(r["Price"]), r["Type"]
+        k = _fx_rate_at(fx, d)
         if tp == "BUY":
-            flows.append((d, -sh * px)); held[t] = held.get(t, 0) + sh
+            flows.append((d, -sh * px * k)); held[t] = held.get(t, 0) + sh
         elif tp == "SELL":
-            flows.append((d, sh * px));  held[t] = max(0.0, held.get(t, 0) - sh)
+            sold = min(sh, held.get(t, 0.0))
+            flows.append((d, sold * px * k)); held[t] = held.get(t, 0.0) - sold
         elif tp == "DIVIDEND":
-            flows.append((d, _txn_amount(sh, px)))
+            flows.append((d, _txn_amount(sh, px) * k))
         elif tp == "ADJUSTMENT":
             # Corrección: los títulos agregados/quitados se valoran al costo informado
-            flows.append((d, -(sh - held.get(t, 0)) * px)); held[t] = sh
-    flows.append((as_of, current_nav))
+            flows.append((d, -(sh - held.get(t, 0)) * px * k)); held[t] = sh
+    nav = current_nav * ((fx_now if fx_now else _fx_rate_at(fx, as_of)) if fx is not None else 1.0)
+    flows.append((as_of, nav))
     if not any(f < 0 for _, f in flows):
         return None
     d0 = min(d for d, _ in flows)

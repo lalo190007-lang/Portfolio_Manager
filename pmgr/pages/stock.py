@@ -15,6 +15,9 @@ import yfinance as yf
 import requests
 from io import StringIO
 
+from pmgr.indicators import (
+    rsi_wilder,
+)
 from pmgr.ai import (
     _build_ai_prompt,
     _get_ai_analysis,
@@ -266,10 +269,7 @@ def tab_stock_deep_dive() -> None:
                     bgcolor=f"rgba({RGB_BLACK},0.6)", row=1, col=1)
 
         # RSI
-        delta_r = cl.diff()
-        gain_r  = delta_r.clip(lower=0).rolling(14).mean()
-        loss_r  = (-delta_r.clip(upper=0)).rolling(14).mean()
-        rsi_s   = 100 - 100/(1 + gain_r/loss_r.replace(0,np.nan))
+        rsi_s   = rsi_wilder(cl, 14)
 
         fig.add_trace(go.Scatter(x=h.index, y=rsi_s.reindex(h.index),
                                   line=dict(color=C_ORANGE, width=2),
@@ -280,10 +280,10 @@ def tab_stock_deep_dive() -> None:
                       line_dash="dot", row=2, col=1)
 
         # MACD
-        ema12_s  = cl.ewm(span=12).mean()
-        ema26_s  = cl.ewm(span=26).mean()
+        ema12_s  = cl.ewm(span=12, adjust=False).mean()
+        ema26_s  = cl.ewm(span=26, adjust=False).mean()
         macd_s   = ema12_s - ema26_s
-        signal_s = macd_s.ewm(span=9).mean()
+        signal_s = macd_s.ewm(span=9, adjust=False).mean()
         hist_s   = macd_s - signal_s
 
         colors_macd = [C_GREEN if v >= 0 else C_RED

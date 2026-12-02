@@ -15,6 +15,9 @@ import yfinance as yf
 import requests
 from io import StringIO
 
+from pmgr.indicators import (
+    rsi_wilder,
+)
 from pmgr.config import (
     TRADING_DAYS,
 )
@@ -608,11 +611,7 @@ def score_asset(ticker: str, price_series: pd.Series) -> dict:
     s = price_series.dropna()
     if len(s) >= 20:
         # RSI-14
-        delta = s.diff()
-        gain  = delta.clip(lower=0).rolling(14).mean()
-        loss  = (-delta.clip(upper=0)).rolling(14).mean()
-        rs    = gain / loss.replace(0, np.nan)
-        rsi   = (100 - 100 / (1 + rs)).iloc[-1]
+        rsi   = rsi_wilder(s, 14).iloc[-1]
         result["RSI"] = round(float(rsi), 1) if not np.isnan(rsi) else None
 
         # SMA 50
@@ -621,8 +620,8 @@ def score_asset(ticker: str, price_series: pd.Series) -> dict:
             result["Sobre SMA50"] = bool(s.iloc[-1] > sma50)
 
         # Momentum 3M (~63 días)
-        if len(s) >= 63:
-            mom = (s.iloc[-1] / s.iloc[-63]) - 1
+        if len(s) >= 64:
+            mom = (s.iloc[-1] / s.iloc[-64]) - 1
             result["Mom 3M"] = round(float(mom), 4)
 
         # Score técnico

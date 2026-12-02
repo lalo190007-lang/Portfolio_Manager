@@ -15,6 +15,10 @@ import yfinance as yf
 import requests
 from io import StringIO
 
+from pmgr.indicators import (
+    rsi_wilder,
+    weighted_portfolio_returns,
+)
 from pmgr.config import (
     TRADING_DAYS,
     _today_dt,
@@ -166,7 +170,9 @@ def tab_analytics() -> None:
                * _prices_live_an.get(t, {}).get("price", 0) / _nav_an
             for t in tickers if t in returns_df.columns
         }
-        _port_r = sum(returns_df[t].fillna(0) * w for t, w in _w_an.items())
+        # Un activo sin dato ese día (aún no cotizaba) no cuenta y su peso se reparte entre los demás
+        # (antes se tomaba como 0 %, lo que diluía el rendimiento y la volatilidad)
+        _port_r = weighted_portfolio_returns(returns_df, _w_an)
         _sharpe_fig = go.Figure()
         _sharpe_colors  = {"30D": C_BLUE, "60D": C_GREEN, "90D": C_GOLD}
         _sharpe_windows = {"30D": 30, "60D": 60, "90D": 90}
@@ -239,10 +245,7 @@ def tab_analytics() -> None:
             _std20 = _ps.rolling(20).std()
             _bb_up = _sma20 + 2 * _std20
             _bb_lo = _sma20 - 2 * _std20
-            _delta = _ps.diff()
-            _gain  = _delta.clip(lower=0).rolling(14).mean()
-            _loss  = (-_delta.clip(upper=0)).rolling(14).mean()
-            _rsi14 = 100 - 100 / (1 + _gain / (_loss + 1e-9))
+            _rsi14 = rsi_wilder(_ps, 14)
 
             _fig_bb = _make_subplots(rows=2, cols=1, row_heights=[0.68, 0.32],
                                      shared_xaxes=True, vertical_spacing=0.04)
@@ -488,11 +491,13 @@ def tab_analytics() -> None:
         else:
             _port_ann_ret = 0.08
             _port_vol_ann = 0.15
-        _r_per_period = _port_ann_ret / _periods_per_year
+        # Media por período compuesta (1+r)^(1/n)−1; dividir r entre n sobrestimaba el crecimiento
+        # (con 80 % anual, 6.7 % mensual compone a 117 %, no a 80 %)
+        _r_per_period = (1 + _port_ann_ret) ** (1 / _periods_per_year) - 1
         _vol_per_period = _port_vol_ann / np.sqrt(_periods_per_year)
 
         # Simulación Monte Carlo (200 paths)
-        np.random.seed(42)
+        _rng = np.random.default_rng(42)          # generador propio: no altera el azar del resto de la app
         _nav_now = sum(
             hdf.loc[hdf["Ticker"] == t, "Shares"].sum()
             * _prices_live_an.get(t, {}).get("price", 0)
@@ -503,7 +508,7 @@ def tab_analytics() -> None:
         _paths = np.zeros((_n_paths, _total_periods + 1))
         _paths[:, 0] = _nav_now
         for _i in range(1, _total_periods + 1):
-            _shocks = np.random.normal(_r_per_period, _vol_per_period, _n_paths)
+            _shocks = _rng.normal(_r_per_period, _vol_per_period, _n_paths)
             _paths[:, _i] = _paths[:, _i-1] * (1 + _shocks) + _dca_amt
 
         _invested = _nav_now + _dca_amt * np.arange(_total_periods + 1)

@@ -15,6 +15,9 @@ import yfinance as yf
 import requests
 from io import StringIO
 
+from pmgr.indicators import (
+    ret_n,
+)
 from pmgr.config import (
     _today_dt,
 )
@@ -172,9 +175,8 @@ def fetch_deep_analysis(ticker: str) -> dict:
                 rets   = prices.pct_change().dropna()
 
                 def _ret(days):
-                    if len(prices) >= days:
-                        return round((prices.iloc[-1] / prices.iloc[-days] - 1) * 100, 2)
-                    return None
+                    r_ = ret_n(prices, days)
+                    return round(r_ * 100, 2) if r_ is not None else None
 
                 out["ret_1m"]  = _ret(21)
                 out["ret_3m"]  = _ret(63)

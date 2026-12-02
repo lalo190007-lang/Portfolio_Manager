@@ -15,6 +15,9 @@ import yfinance as yf
 import requests
 from io import StringIO
 
+from pmgr.indicators import (
+    drawdown_series,
+)
 from pmgr.config import (
     CASH_TICKER,
     TRADING_DAYS,
@@ -423,22 +426,24 @@ def tab_performance() -> None:
     _live_now = fetch_live_prices(tuple(sorted(hdf["Ticker"].tolist())))
     _nav_now  = sum(float(r["Shares"]) * _live_now.get(r["Ticker"], {}).get("price", 0)
                     for _, r in hdf.iterrows())
-    _ms = compute_money_summary(txns, _nav_now)
     _fx_now = get_usd_mxn() if currency == "MXN" else 1.0
+    # En pesos cada flujo se convierte al tipo de cambio de SU fecha (no al de hoy)
+    _ms = compute_money_summary(txns, _nav_now, fx=fx_series if currency == "MXN" else None,
+                                fx_now=_fx_now if currency == "MXN" else None)
     _cur = "MXN " if currency == "MXN" else ""
     mk1, mk2, mk3, mk4, mk5 = st.columns(5)
-    with mk1: kpi_card("Aportado neto", f"{_cur}${_ms['net_contrib'] * _fx_now:,.0f}",
-                       f"compras ${_ms['buys']:,.0f} − ventas ${_ms['sells']:,.0f}")
+    with mk1: kpi_card("Aportado neto", f"{_cur}${_ms['net_contrib']:,.0f}",
+                       f"compras {_cur}${_ms['buys']:,.0f} − ventas {_cur}${_ms['sells']:,.0f}")
     with mk2: kpi_card("Valor actual", f"{_cur}${_nav_now * _fx_now:,.0f}")
-    with mk3: kpi_card("Ganancia total", f"{_cur}${_ms['gain'] * _fx_now:+,.0f}",
+    with mk3: kpi_card("Ganancia total", f"{_cur}${_ms['gain']:+,.0f}",
                        "incluye ventas y dividendos",
                        accent=C_GREEN if _ms["gain"] >= 0 else C_RED)
-    with mk4: kpi_card("Dividendos cobrados", f"{_cur}${_ms['dividends'] * _fx_now:,.2f}",
+    with mk4: kpi_card("Dividendos cobrados", f"{_cur}${_ms['dividends']:,.2f}",
                        "regístralos como Dividendo")
     with mk5:
         _x = _ms["xirr"]
         kpi_card("XIRR (anual)", f"{_x:+.1%}" if _x is not None else "—",
-                 "ponderado por dinero · USD",
+                 f"ponderado por dinero · {'MXN' if currency == 'MXN' else 'USD'}",
                  accent=(C_GREEN if (_x or 0) >= 0 else C_RED) if _x is not None else "")
     st.caption("**TWR** (abajo) mide la habilidad de inversión sin importar cuándo aportaste. "
                "**XIRR** mide el rendimiento real de TU dinero: pesa más los periodos en que "
@@ -630,15 +635,11 @@ def tab_performance() -> None:
 
     # ── Drawdown ──────────────────────────────────────────────
     section("UNDERWATER — CAÍDAS DESDE MÁXIMOS")
-    cum  = (1 + port_returns).cumprod()
-    peak = cum.cummax()
-    dd   = (cum - peak) / peak * 100
+    dd   = drawdown_series(port_returns) * 100
 
     bench_dd_series = pd.Series(dtype=float)
     if not bench_returns.empty:
-        cum_b  = (1 + bench_returns).cumprod()
-        peak_b = cum_b.cummax()
-        bench_dd_series = (cum_b - peak_b) / peak_b * 100
+        bench_dd_series = drawdown_series(bench_returns) * 100
 
     max_dd_val  = float(dd.min())
     max_dd_date = dd.idxmin()
