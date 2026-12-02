@@ -310,7 +310,7 @@ def donut_html(df_live: pd.DataFrame, nav: float, colors: list, height: int = 42
         angle += sweep
     nav_str = f"${nav:,.0f}" if nav < 1_000_000 else f"${nav / 1000:.0f}K"
     top3 = float(df["Valor"].head(3).sum() / total)
-    return (f'<div class="pm-donut" style="height:{height}px;"><div class="pm-donut-svg">'
+    return (f'<div class="pm-donut" style="min-height:{height}px;"><div class="pm-donut-svg">'
             f'<svg viewBox="0 0 200 200">{paths}'
             f'<text x="100" y="94" text-anchor="middle" class="pm-d-nav">{nav_str.replace("$", "&#36;")}</text>'
             f'<text x="100" y="114" text-anchor="middle" class="pm-d-sub">{len(df)} activos</text></svg>'

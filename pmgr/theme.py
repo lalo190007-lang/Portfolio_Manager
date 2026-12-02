@@ -666,12 +666,11 @@ html[data-pm-private="1"] [data-testid="stDataFrame"], html[data-pm-private="1"]
     .pm-mo { padding: 12px 2px; } .pm-mo b { font-size: .8rem; }
     .pm-cal-row { grid-template-columns: 34px 1fr; } .pm-cal-t { display: none; }
 }
-}
 
 /* Dona de composición */
-.pm-donut { display: flex; align-items: center; gap: 16px; padding: 16px 18px; box-sizing: border-box; overflow: hidden;
+.pm-donut { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 16px; padding: 16px 18px; box-sizing: border-box; 
             border-radius: var(--radius-lg); background: var(--card); border: 1px solid var(--border); animation: pm-fadeup .55s ease .1s both; }
-.pm-donut-svg { flex: 0 0 auto; width: 40%; max-width: 230px; text-align: center; }
+.pm-donut-svg { flex: 0 0 auto; width: 40%; min-width: 170px; max-width: 230px; text-align: center; }
 .pm-donut-svg svg { width: 100%; height: auto; display: block; }
 .pm-seg { transform-origin: 100px 100px; animation: pm-pop .75s cubic-bezier(.2, .8, .2, 1) var(--d) both; transition: transform .18s ease, filter .18s ease; cursor: default; }
 .pm-seg:hover { transform: scale(1.045); filter: brightness(1.18); }
@@ -679,7 +678,7 @@ html[data-pm-private="1"] [data-testid="stDataFrame"], html[data-pm-private="1"]
 .pm-d-sub { fill: var(--text-dim); font: 400 9px var(--mono); }
 .pm-donut-top3 { margin-top: 8px; font-family: var(--mono); font-size: .66rem; color: var(--text-dim); }
 .pm-donut-top3 b { color: var(--accent); }
-.pm-leg-list { flex: 1; min-width: 0; height: 100%; overflow-y: auto; padding-right: 4px; display: flex; flex-direction: column; justify-content: center; }
+.pm-leg-list { flex: 1 1 250px; min-width: 0; padding-right: 4px; display: flex; flex-direction: column; justify-content: center; }
 .pm-leg-h { display: flex; justify-content: space-between; margin-bottom: 6px; font-family: var(--mono); font-size: .56rem; letter-spacing: .16em; color: var(--text-dim); }
 .pm-leg { display: grid; grid-template-columns: 8px 22px minmax(38px, .7fr) 1.3fr 44px 50px; align-items: center; gap: 7px;
           padding: 4px 4px; border-radius: 6px; animation: pm-fadeup .5s ease var(--d) both; transition: background .15s ease; }
