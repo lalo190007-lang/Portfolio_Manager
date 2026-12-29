@@ -9,7 +9,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from pmgr import buildlab
+from pmgr import buildlab, estimates
 from pmgr.optimizer import (
     _portfolio_stats,
     _robust_cov,
@@ -22,6 +22,7 @@ from pmgr.universe import (
     fixed_return_overrides,
     limit_violations,
     market_limits,
+    native_prices,
     returns_from_prices,
     select_best,
     stale_assets,
@@ -30,20 +31,23 @@ from pmgr.universe import (
 
 def optimize_assets(chosen: list[str], rets: pd.DataFrame, cfg: dict, mkt: dict, limits: dict, strategy: str,
                     bench_r: pd.Series | None, sector_of: dict, dy_of: dict, anchor: dict | None = None,
-                    stability: float = 0.0) -> dict:
+                    stability: float = 0.0, est_mu: dict | None = None) -> dict:
     """Optimiza `chosen` con la estrategia dada y los límites de `cfg` (mercados + ajustes avanzados).
-    `anchor`/`stability`: pesos de referencia y qué tanto se penaliza alejarse de ellos (0 = sin ancla)."""
+    `anchor`/`stability`: pesos de referencia y qué tanto se penaliza alejarse de ellos (0 = sin ancla).
+    `est_mu`: {ticker: retorno esperado en pesos} (rendimiento por análisis); sustituye al retorno del historial en esos
+    activos. Lo declarado por la regla GBM manda sobre todo."""
     overrides = fixed_return_overrides(cfg["cetes"], cfg["gbm_rule"], chosen) if cfg["gbm_enabled"] else {}
+    mu_over = {**{t: float(v) for t, v in (est_mu or {}).items() if t in chosen}, **overrides}
     gl = {"groups": {t: mkt[t] for t in chosen}, "limits": limits}
     extra, extra_notes = buildlab.build_extra_limits(cfg.get("extra"), chosen, rets, bench_r, sector_of, dy_of)
     w = optimize_to_target_weights(
         chosen, rets, cfg["cetes"], strategy, cfg["max_w"], n_clusters=cfg["n_clusters"],
-        max_cluster_w=cfg["max_cluster_w"], min_assets=1, group_limits=gl, mu_overrides=overrides or None,
+        max_cluster_w=cfg["max_cluster_w"], min_assets=1, group_limits=gl, mu_overrides=mu_over or None,
         extra_limits=extra, current_weights=anchor, stability=stability if anchor else 0.0)
     w = {t: float(v) for t, v in w.items() if v > 1e-4}
     tot = sum(w.values())
-    return {"w": {t: v / tot for t, v in w.items()}, "rets": rets, "overrides": overrides, "gl": gl, "extra": extra,
-            "extra_notes": extra_notes}
+    return {"w": {t: v / tot for t, v in w.items()}, "rets": rets, "overrides": overrides, "mu_over": mu_over, "gl": gl,
+            "extra": extra, "extra_notes": extra_notes}
 
 
 # ─────────────────────────────────────────────────────────────
@@ -83,10 +87,11 @@ def _turnover(a: dict, b: dict) -> float:
 
 
 def optimize_ensemble(chosen: list[str], px: pd.DataFrame, cfg: dict, mkt: dict, limits: dict, strategy: str,
-                      bench_r: pd.Series | None, sector_of: dict, dy_of: dict) -> dict:
+                      bench_r: pd.Series | None, sector_of: dict, dy_of: dict, est_mu: dict | None = None) -> dict:
     """Como `optimize_assets` pero con el promedio de las optimizaciones en varios cortes/ventanas. Devuelve lo mismo
     que `optimize_assets` (con `rets`, `extra`, … de la corrida completa) más `scen_w` (pesos de cada corrida) y `repaired`."""
-    base = optimize_assets(chosen, returns_from_prices(px, chosen), cfg, mkt, limits, strategy, bench_r, sector_of, dy_of)
+    base = optimize_assets(chosen, returns_from_prices(px, chosen), cfg, mkt, limits, strategy, bench_r, sector_of, dy_of,
+                           est_mu=est_mu)
     scen_w = [base["w"]]
     for off, frac, i0, i1 in stability_scenarios(len(px))[1:]:
         sl = px.iloc[i0:i1]
@@ -95,7 +100,7 @@ def optimize_ensemble(chosen: list[str], px: pd.DataFrame, cfg: dict, mkt: dict,
             continue
         b_s = bench_r[(bench_r.index >= sl.index[0]) & (bench_r.index <= sl.index[-1])] if bench_r is not None else None
         try:
-            scen_w.append(optimize_assets(chosen, r_s, cfg, mkt, limits, strategy, b_s, sector_of, dy_of)["w"])
+            scen_w.append(optimize_assets(chosen, r_s, cfg, mkt, limits, strategy, b_s, sector_of, dy_of, est_mu=est_mu)["w"])
         except Exception:               # una corrida rara no tumba el promedio
             continue
     out = dict(base, scen_w=scen_w, repaired=False)
@@ -113,7 +118,7 @@ def optimize_ensemble(chosen: list[str], px: pd.DataFrame, cfg: dict, mkt: dict,
     if _bad(avg):                       # repara: el óptimo más cercano al promedio que sí cumple todo
         try:
             fix = optimize_assets(chosen, base["rets"], cfg, mkt, limits, strategy, bench_r, sector_of, dy_of,
-                                  anchor=avg, stability=STAB_REPAIR)["w"]
+                                  anchor=avg, stability=STAB_REPAIR, est_mu=est_mu)["w"]
         except Exception:
             fix = None
         cands = [(w, tag) for w, tag in ((avg, False), (fix, True), (base["w"], None)) if w]
@@ -146,9 +151,12 @@ def stability_report(w: dict, scen_w: list[dict], sel_freq: dict | None = None) 
 
 
 def run_pipeline(px: pd.DataFrame, cfg: dict, mkt: dict, bench_r: pd.Series | None, sector_of: dict, dy_of: dict,
-                 strategy: str | None = None, unavailable: dict | None = None, fx: pd.Series | None = None) -> dict:
+                 strategy: str | None = None, unavailable: dict | None = None, fx: pd.Series | None = None,
+                 est: dict | None = None) -> dict:
     """px: precios en pesos del universo (solo columnas del universo). Devuelve el resultado o {"error": ...}.
-    `fx` (USD/MXN) permite detectar los activos que casi no cotizan; sin él ese filtro no se aplica."""
+    `fx` (USD/MXN) permite detectar los activos que casi no cotizan; sin él ese filtro no se aplica.
+    `est` (opcional) = {"mu": {ticker: retorno esperado en pesos}, "bonus": Series de puntos, "pool": {tickers}}: elige entre
+    los del `pool` con el puntaje + `bonus` y optimiza con `mu`. Sin él, el resultado es idéntico al de siempre."""
     strategy = strategy or cfg["strategy"]
     notes: list[str] = []
     gone = dict(unavailable or {})
@@ -162,7 +170,9 @@ def run_pipeline(px: pd.DataFrame, cfg: dict, mkt: dict, bench_r: pd.Series | No
             notes.append("Se dejaron fuera por casi no cotizar (su riesgo medido no es real): " + ", ".join(sorted(stale)) + ".")
     stable = bool(cfg.get("stable"))
     sel = select_best(px, cfg["alloc"], cfg["max_assets"], cfg["max_w"], mkt,
-                      score_offsets=STAB_SCORE_OFFSETS if stable else (0,), score_decay=STAB_SCORE_DECAY if stable else 1.0)
+                      score_offsets=STAB_SCORE_OFFSETS if stable else (0,), score_decay=STAB_SCORE_DECAY if stable else 1.0,
+                      score_bonus=(est or {}).get("bonus"), restrict=set((est or {}).get("pool") or ()) or None)
+    est_mu = (est or {}).get("mu") or None
     notes += list(sel["messages"])
     gone.update(sel["dropped"])
     chosen = list(sel["selected"])
@@ -209,11 +219,11 @@ def run_pipeline(px: pd.DataFrame, cfg: dict, mkt: dict, bench_r: pd.Series | No
 
     def _opt(tks: list[str]) -> dict:
         if stable:
-            return optimize_ensemble(tks, px, cfg, mkt, limits, strategy, bench_r, sector_of, dy_of)
-        return optimize_assets(tks, returns_from_prices(px, tks), cfg, mkt, limits, strategy, bench_r, sector_of, dy_of)
+            return optimize_ensemble(tks, px, cfg, mkt, limits, strategy, bench_r, sector_of, dy_of, est_mu=est_mu)
+        return optimize_assets(tks, returns_from_prices(px, tks), cfg, mkt, limits, strategy, bench_r, sector_of, dy_of, est_mu=est_mu)
 
     o = _opt(chosen)
-    w, rets, overrides, gl, extra = o["w"], o["rets"], o["overrides"], o["gl"], o["extra"]
+    w, rets, overrides, gl, extra, mu_over = o["w"], o["rets"], o["overrides"], o["gl"], o["extra"], o["mu_over"]
     notes += o["extra_notes"]
     # Posiciones minúsculas (< 0.5 %) o en cero no valen el trámite: se quitan y se vuelve a optimizar con las que quedan
     # (así Rebalanceo, que optimiza lo que realmente tienes, llega a los mismos pesos). Si quitarlas hiciera imposibles
@@ -232,18 +242,25 @@ def run_pipeline(px: pd.DataFrame, cfg: dict, mkt: dict, bench_r: pd.Series | No
         if small:
             notes.append("Se quitaron por pesar menos de 0.5 %: " + ", ".join(sorted(small)) + ".")
         chosen, w, rets, overrides, gl, extra, o = held, o2["w"], o2["rets"], o2["overrides"], o2["gl"], o2["extra"], o2
+        mu_over = o2["mu_over"]
     violations = limit_violations(w, mkt, limits)
 
-    mu = apply_mu_overrides(_robust_mu(rets, chosen), chosen, overrides)
+    mu = apply_mu_overrides(_robust_mu(rets, chosen), chosen, mu_over)
     cov = _robust_cov(rets, chosen)
     wv = np.array([w.get(t, 0.0) for t in chosen])
     ret, vol, sharpe = _portfolio_stats(wv, mu, cov, cfg["cetes"])
+    if mu_over and set(mu_over) - set(overrides):       # con estimaciones: el retorno solo-historial queda aparte, como referencia
+        mu_h = apply_mu_overrides(_robust_mu(rets, chosen), chosen, overrides)
+        hist_stats = _portfolio_stats(wv, mu_h, cov, cfg["cetes"])
+    else:
+        mu_h, hist_stats = mu, (ret, vol, sharpe)
     return {
+        "hist_mu": dict(zip(chosen, mu_h)), "hist_stats": tuple(hist_stats),
         "weights": w, "stats": (ret, vol, sharpe), "mu": dict(zip(chosen, mu)), "cov": cov,
         "vol": dict(zip(chosen, np.sqrt(np.diag(cov)))), "chosen": list(chosen), "rets": rets, "extra": extra,
         "extra_violations": buildlab.extra_violations(w, extra, cov, chosen),
         "by_market": {m: [t for t in chosen if t in w and mkt[t] == m] for m in sel["by_market"]}, "limits": limits,
-        "violations": violations, "notes": notes, "unavailable": gone, "overrides": overrides, "gl": gl,
+        "violations": violations, "notes": notes, "unavailable": gone, "overrides": overrides, "mu_over": mu_over, "gl": gl,
         "scores": sel["scores"], "strategy": strategy,
         "stability": stability_report(w, o.get("scen_w", []), sel.get("sel_freq")) if stable else {},
     }
@@ -298,3 +315,74 @@ def oos_evaluate(res: dict, cut, weights: dict, chosen: list[str]) -> dict:
     return {"in": buildlab.holdout_stats(w, rets[rets.index <= cut], b_in, rf),
             "out": buildlab.holdout_stats(w, rets[rets.index > cut], b_out, rf),
             "rets_out": rets[rets.index > cut], "bench_out": b_out}
+
+
+# ─────────────────────────────────────────────────────────────
+# RENDIMIENTO ESPERADO POR ANÁLISIS: usarlo para elegir y ponderar
+# ─────────────────────────────────────────────────────────────
+# El rendimiento por análisis necesita datos de Yahoo activo por activo (analistas, utilidades): pedirlos para todo el universo
+# (1,303 activos) hace que Yahoo bloquee. Por eso, si se usan para elegir, compiten solo los candidatos mejor puntuados por el
+# método de siempre (EST_POOL_FACTOR × los cupos de cada mercado), que son los que ya habrían tenido opción de entrar.
+
+EST_POOL_FACTOR = 3          # candidatos por cupo
+EST_SELECT_WEIGHT = 2.0      # puntos de puntaje por cada desviación estándar de Sharpe estimado (el puntaje normal suma ~6 z)
+
+
+def candidate_pool(core: dict, mkt: dict, factor: int = EST_POOL_FACTOR, extra: list[str] | None = None) -> list[str]:
+    """Activos elegidos + los mejor puntuados de cada mercado (hasta `factor` veces sus cupos) + los fijados por el usuario."""
+    sc = core.get("scores")
+    pool: list[str] = list(core.get("chosen", []))
+    if sc is not None and len(sc):
+        n_by = {m: len(v) for m, v in core.get("by_market", {}).items()}
+        for m, n in n_by.items():
+            cands = [c for c in sc.index if mkt.get(c) == m]
+            pool += sc.loc[cands, "total"].sort_values(ascending=False).head(max(n * factor, n + 4)).index.tolist()
+    pool += [t for t in (extra or [])]
+    return list(dict.fromkeys(pool))
+
+
+def compute_estimates(px: pd.DataFrame, fx: pd.Series | None, tickers: list[str], raws: dict, settings: dict, rf: float, fx_d: float,
+                      fixed: dict | None = None, failed: dict | None = None, today=None) -> dict:
+    """Estimación de cada ticker (en pesos). `px` = precios en pesos; `fx` sirve para recuperar el precio en su moneda (P/E propio)."""
+    tickers = [t for t in tickers if t in px.columns]
+    if not tickers:
+        return {}
+    r = px[tickers].pct_change(fill_method=None)
+    vols = {t: float(r[t].std() * np.sqrt(252)) for t in tickers}
+    native = native_prices(px[tickers], fx) if fx is not None and len(fx) else None
+    return estimates.estimate_many(raws, px, vols, rf, fx_d, settings, fixed=fixed, native_px=native, failed=failed, tickers=tickers,
+                                   today=today)
+
+
+def est_run_inputs(ests: dict, px: pd.DataFrame, mkt: dict, rf: float, pool: list[str]) -> dict:
+    """Lo que `run_pipeline(est=...)` necesita: retorno esperado de cada candidato y un bono de puntaje = z del Sharpe estimado
+    dentro de su mercado (se elige por mercado, así que se compara con sus pares)."""
+    pool = [t for t in pool if t in ests and t in px.columns]
+    r = px[pool].pct_change(fill_method=None)
+    vol = r.std() * np.sqrt(252)
+    sh = pd.Series({t: (ests[t]["mu"] - rf) / max(float(vol[t]), 0.02) for t in pool})
+    bonus = pd.Series(0.0, index=pool)
+    for m in {mkt.get(t) for t in pool}:
+        grp = [t for t in pool if mkt.get(t) == m]
+        x = sh[grp]
+        sd = float(x.std(ddof=0)) if len(grp) >= 3 else 0.0
+        bonus[grp] = EST_SELECT_WEIGHT * ((x - x.mean()) / sd if sd > 1e-9 else 0.0)
+    return {"mu": {t: float(ests[t]["mu"]) for t in pool}, "bonus": bonus, "pool": set(pool)}
+
+
+def compare_runs(base: dict, alt: dict, ests: dict | None = None) -> dict:
+    """Qué cambia al usar las estimaciones: pesos, activos que entran/salen, estabilidad y retorno esperado de cada portafolio."""
+    ch = estimates.weights_change(base["weights"], alt["weights"])
+
+    def _mu_est(w: dict) -> float | None:
+        if not ests:
+            return None
+        ws = {t: v for t, v in w.items() if t in ests}
+        s = sum(ws.values())
+        return sum(v * ests[t]["mu"] for t, v in ws.items()) / s if s > 0 else None
+
+    return {**ch, "w_base": dict(base["weights"]), "w_alt": dict(alt["weights"]),
+            "stab_base": base.get("stability") or {}, "stab_alt": alt.get("stability") or {},
+            "mu_est_base": _mu_est(base["weights"]), "mu_est_alt": _mu_est(alt["weights"]),
+            "hist_base": base.get("hist_stats", base["stats"]), "hist_alt": alt.get("hist_stats", alt["stats"]),
+            "violations_alt": list(alt.get("violations", []))}

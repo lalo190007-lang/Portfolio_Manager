@@ -1,0 +1,90 @@
+{
+ "date": "2026-12-29",
+ "source": "Yahoo Finance (forwardPE), mediana por región y sector; solo P/E entre 3 y 80",
+ "medians": {
+  "US|*": {
+   "median": 15.4873205,
+   "n": 998
+  },
+  "US|Healthcare": {
+   "median": 17.7626335,
+   "n": 100
+  },
+  "US|Basic Materials": {
+   "median": 13.8342545,
+   "n": 48
+  },
+  "US|Industrials": {
+   "median": 18.876636499999996,
+   "n": 166
+  },
+  "US|Technology": {
+   "median": 15.534592,
+   "n": 167
+  },
+  "US|Consumer Defensive": {
+   "median": 16.2080075,
+   "n": 54
+  },
+  "US|Consumer Cyclical": {
+   "median": 14.5983515,
+   "n": 123
+  },
+  "MX|*": {
+   "median": 12.496694,
+   "n": 49
+  },
+  "MX|Consumer Defensive": {
+   "median": 15.837422,
+   "n": 9
+  },
+  "US|Financial Services": {
+   "median": 10.034703,
+   "n": 158
+  },
+  "US|Real Estate": {
+   "median": 31.2131615,
+   "n": 52
+  },
+  "US|Utilities": {
+   "median": 17.367973499999998,
+   "n": 44
+  },
+  "MX|Industrials": {
+   "median": 14.209868,
+   "n": 8
+  },
+  "MX|Consumer Cyclical": {
+   "median": 7.569167,
+   "n": 6
+  },
+  "US|Energy": {
+   "median": 9.639563500000001,
+   "n": 52
+  },
+  "US|Communication Services": {
+   "median": 11.920116,
+   "n": 34
+  },
+  "MX|Communication Services": {
+   "median": 9.643827,
+   "n": 2
+  },
+  "MX|Financial Services": {
+   "median": 8.6890575,
+   "n": 8
+  },
+  "MX|Basic Materials": {
+   "median": 13.307002,
+   "n": 5
+  },
+  "MX|Real Estate": {
+   "median": 13.867492,
+   "n": 8
+  },
+  "MX|Healthcare": {
+   "median": 7.1296415,
+   "n": 1
+  }
+ }
+}

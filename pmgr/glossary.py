@@ -80,6 +80,13 @@ TERMS: dict[str, str] = {
                  "cuando el capital es chico.",
     "Estabilidad": "Qué tanto cambiaría el portafolio si se construyera con otra fecha de corte u otra ventana de historia. Alta = "
                    "casi lo mismo; Baja = el resultado depende mucho de qué días se miraron.",
+    "Rendimiento esperado por análisis": "Cuánto se espera que rinda un activo (o el portafolio) en 12 meses en pesos, mezclando lo que dicen los "
+        "analistas, los fundamentales y un ancla de riesgo (CETES + prima), con un ajuste técnico chico. Es un escenario con supuestos "
+        "visibles, no un pronóstico; trae su rango y un nivel de confianza.",
+    "Año malo": "El retorno del portafolio en un año malo: 1 de cada 10 años saldría peor que esto, según la estimación y su volatilidad.",
+    "Año muy bueno": "El retorno del portafolio en un año muy bueno: 1 de cada 10 años saldría mejor que esto.",
+    "Ancla de riesgo": "Retorno de referencia que siempre existe: CETES más una prima por riesgo (Sharpe supuesto × volatilidad, con tope). "
+                       "Manda cuando no hay datos de analistas ni fundamentales.",
     "Número efectivo de activos": "Cuántos activos del mismo tamaño darían la misma diversificación que tu portafolio.",
 }
 

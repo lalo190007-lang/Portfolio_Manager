@@ -314,8 +314,12 @@ def score_assets(prices: pd.DataFrame) -> pd.DataFrame:
 
 
 def select_best(prices: pd.DataFrame, alloc_pct: dict[str, float], max_assets: int, max_w: float,
-                mkt: dict[str, str], min_obs: int = 120, score_offsets: tuple = (0,), score_decay: float = 1.0) -> dict:
+                mkt: dict[str, str], min_obs: int = 120, score_offsets: tuple = (0,), score_decay: float = 1.0,
+                score_bonus: pd.Series | None = None, restrict: set | None = None) -> dict:
     """Elige los mejores activos de cada mercado en proporción a su peso.
+
+    `score_bonus` (opcional): puntos que se suman al puntaje de cada activo (p. ej. por su rendimiento esperado por análisis).
+    `restrict` (opcional): solo compiten estos activos, mientras en su mercado alcancen para llenar los cupos.
 
     `prices`: precios (en una misma moneda) de TODO el universo candidato, hasta la fecha de decisión.
     Devuelve {selected, by_market, scores, dropped (sin datos suficientes → motivo), messages}."""
@@ -356,11 +360,20 @@ def select_best(prices: pd.DataFrame, alloc_pct: dict[str, float], max_assets: i
         avg = pd.Series((W_.fillna(0.0).values * wv).sum(axis=1) / np.where(ok_.sum(axis=1) > 0, ok_.sum(axis=1), np.nan), index=W_.index)
         scores = scores.copy()
         scores["total"] = avg.reindex(scores.index).fillna(scores["total"])
+    if score_bonus is not None and len(scores):
+        bonus = score_bonus.reindex(scores.index).fillna(0.0)
+        scores = scores.copy()
+        scores["total"] = scores["total"] + bonus
+        slices = [sl + bonus.reindex(sl.index).fillna(0.0) for sl in slices]
     selected: list[str] = []
     by_market: dict[str, list[str]] = {}
     freq: dict[str, float] = {}
     for m, n in n_by_m.items():
         cands = [c for c in valid_cols if mkt.get(c) == m]
+        if restrict:
+            rc = [c for c in cands if c in restrict]
+            if len(rc) >= n:
+                cands = rc
         top = scores.loc[cands, "total"].sort_values(ascending=False).head(n).index.tolist()
         by_market[m] = top
         selected += top
@@ -637,7 +650,8 @@ def stale_assets(px_mxn: pd.DataFrame, fx: pd.Series, max_flat: float = STALE_MA
 def make_build_settings(*, profile: str, alloc_pct: dict, mkt: dict[str, str], strategy: str, max_w: float,
                         max_assets: int, years: int, n_clusters: int, max_cluster_w: float, cetes: float,
                         cetes_source: str, gbm_enabled: bool, gbm_rule: dict, built_at: str,
-                        bench: str | None = None, extra: dict | None = None, fees: dict | None = None) -> dict:
+                        bench: str | None = None, extra: dict | None = None, fees: dict | None = None,
+                        est_mu: dict | None = None, est_date: str | None = None) -> dict:
     """Ajustes con que se construyó un portafolio. Se guardan en su JSON para que Rebalanceo optimice igual:
     en pesos (`opt_currency`), con CETES como tasa libre de riesgo, los mismos límites por mercado y la regla GBM."""
     limits = market_limits(alloc_pct)
@@ -651,6 +665,8 @@ def make_build_settings(*, profile: str, alloc_pct: dict, mkt: dict[str, str], s
         "built_at": built_at,
         # Ajustes de la segunda ronda (opcionales: un portafolio guardado antes no los tiene y se comporta igual)
         **({"bench": bench} if bench else {}), **({"extra": extra} if extra else {}), **({"fees": fees} if fees else {}),
+        # Rendimiento esperado por análisis con que se eligió/ponderó (solo si el usuario activó «Usar estas estimaciones»)
+        **({"est_mu": {t: float(v) for t, v in est_mu.items()}, "est_date": est_date} if est_mu else {}),
     }
 
 
@@ -667,8 +683,12 @@ def group_limits_from_settings(bs: dict | None, tickers: list[str]) -> dict | No
 def mu_overrides_from_settings(bs: dict | None, tickers: list[str]) -> dict | None:
     """Retornos fijos de los fondos GBM (con la tasa CETES guardada) para esos tickers; None si la regla está apagada."""
     g = (bs or {}).get("gbm") or {}
-    if not g.get("enabled"):
-        return None
-    rule = {t: (v[0], float(v[1])) for t, v in (g.get("rule") or {}).items()}
-    out = fixed_return_overrides(float(bs["cetes"]), rule, tickers)
+    out: dict[str, float] = {}
+    est = (bs or {}).get("est_mu") or {}
+    for t in tickers:                      # estimaciones por análisis con que se construyó (si se usaron); lo declarado GBM manda
+        if t in est:
+            out[t] = float(est[t])
+    if g.get("enabled"):
+        rule = {t: (v[0], float(v[1])) for t, v in (g.get("rule") or {}).items()}
+        out.update(fixed_return_overrides(float(bs["cetes"]), rule, tickers))
     return out or None

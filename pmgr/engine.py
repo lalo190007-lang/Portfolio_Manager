@@ -271,6 +271,8 @@ def init_state() -> None:
         "reb_reminder":      None,
         # ajustes con que se construyó el portafolio en Construir (None = portafolio normal)
         "build_settings":    None,
+        # estimaciones de rendimiento esperado guardadas con su fecha (Construir → Rendimiento esperado)
+        "estimate_log":      [],
     }
     for k, v in defaults.items():
         if k not in st.session_state:

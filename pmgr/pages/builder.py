@@ -34,6 +34,7 @@ from pmgr.catalog import (
 )
 from pmgr.insights import cluster_order
 from pmgr.pages import builder_analysis as ba
+from pmgr.pages import builder_estimates as be
 from pmgr.optimizer import (
     STRATEGIES,
     get_constrained_frontier,
@@ -149,6 +150,7 @@ def _alloc_edited() -> None:
 
 
 def _init_state() -> None:
+    be.init_state()
     st.session_state.setdefault("bld_profile", "Balanceado")
     for m in MARKETS:
         st.session_state.setdefault(f"bld_alloc_{m}", int(PROFILES["Balanceado"][m]))
@@ -239,11 +241,20 @@ def _build(cfg: dict, progress=None) -> dict:
                          "ligado a CETES no se puede usar sin historial para medir su riesgo, así que queda fuera.")
     if bench_r is None:
         notes.append(f"No hay datos del benchmark **{bench}**: las métricas contra benchmark no están disponibles.")
+    # Rendimiento esperado por análisis: baja los datos de analistas y, si se pidió, elige y pondera con ellos
+    est_extra: dict = {}
+    try:
+        core, est_extra = be.build_stage(core, px, fx_hist, mkt, cfg, bench_r, sector_of, dy_of, gone, progress=progress)
+        notes = core["notes"]
+    except Exception as e:           # las estimaciones son un extra: si fallan, el resultado de siempre sale igual
+        notes.append(f"No se pudo calcular el rendimiento esperado por análisis ({type(e).__name__}); se muestra solo el historial.")
+        est_extra = {"est_inputs": {"data": {}, "failed": {}, "rate_limited": False, "from_cache": 0, "asof": str(_today_mx())},
+                     "est_used": False, "est_pool": [], "est_baseline": None, "est_compare": None, "est_mu_used": {}}
     chosen, w, rets = core["chosen"], core["weights"], core["rets"]
     frontier = get_constrained_frontier(chosen, rets, cfg["cetes"], cfg["max_w"], group_limits=core["gl"],
-                                        mu_overrides=core["overrides"] or None, extra_limits=core["extra"])
+                                        mu_overrides=(core.get("mu_over") or core["overrides"]) or None, extra_limits=core["extra"])
     return {
-        **core, "frontier": frontier, "universe_used": list(chosen),
+        **core, **est_extra, "frontier": frontier, "universe_used": list(chosen),
         "corr": rets[[t for t in chosen if t in w]].corr(), "mkt": mkt, "cfg": cfg, "fx_last": float(fx_hist.iloc[-1]),
         "built_at": str(_today_mx()), "bench": bench, "bench_r": bench_r, "spy_r": spy_r, "px": px,
         "sector_of": sector_of, "country_of": country_of, "dy_of": dy_of, "dl_failed": failed_dl, "fx": fx_hist,
@@ -257,13 +268,14 @@ def _build(cfg: dict, progress=None) -> dict:
 # Claves que la presentación necesita; un resultado sin alguna viene de una versión anterior de la app
 _RESULT_KEYS = frozenset({"weights", "stats", "rets", "chosen", "limits", "frontier", "corr", "mkt", "cfg", "bench", "bench_r",
                           "spy_r", "px", "sector_of", "country_of", "dy_of", "fx_last", "universe_used", "built_at", "mu", "overrides",
-                          "violations", "vol", "extra_violations", "unavailable", "notes", "fx", "stability"})
+                          "violations", "vol", "extra_violations", "unavailable", "notes", "fx", "stability", "est_inputs", "est_used",
+                          "est_pool", "est_baseline", "est_compare", "est_mu_used", "mu_over"})
 
 
 _CFG_LABELS = {"alloc": "% por mercado", "max_assets": "máximo de activos", "max_w": "peso máximo por activo",
                "strategy": "estrategia", "years": "historial", "cetes": "CETES", "gbm_enabled": "regla GBM",
                "n_clusters": "grupos", "max_cluster_w": "peso máximo por grupo", "bench": "benchmark", "extra": "ajustes de límites",
-               "stable": "estabilizar"}
+               "stable": "estabilizar", "est_on": "usar estimaciones para elegir", "est_cfg": "supuestos de la estimación"}
 
 
 def _cfg_changes(built: dict, now: dict) -> list[str]:
@@ -277,6 +289,8 @@ def _cfg_changes(built: dict, now: dict) -> list[str]:
             same = abs(float(a) - float(b)) < 1e-9
         elif k == "extra":
             same = buildlab.extra_to_settings(a) == buildlab.extra_to_settings(b)
+        elif k == "est_cfg":              # solo importa si se eligió con ellas (si no, la pantalla los recalcula al instante)
+            same = (not built.get("est_on")) or a == b
         else:
             same = a == b
         if not same:
@@ -360,12 +374,20 @@ def _render_corr(res: dict) -> None:
     show_chart(fig, width="stretch", config=PLOTLY_CONFIG)
 
 
-def _weights_table(res: dict) -> pd.DataFrame:
+def _weights_table(res: dict, pv: dict | None = None) -> pd.DataFrame:
+    """Pesos + rendimiento. Con estimaciones (`pv`), el esperado por análisis va primero y el histórico queda como referencia."""
     rows = []
     for t, w in sorted(res["weights"].items(), key=lambda kv: -kv[1]):
-        row = {"Ticker": t, "Mercado": MARKET_LABELS.get(res["mkt"].get(t, ""), ""), "Moneda": quote_ccy(t),
-               "Peso": w, "Retorno esp. (MXN)": res["mu"].get(t, np.nan), "Riesgo (MXN)": res["vol"].get(t, np.nan),
-               "Retorno fijado": "CETES" if t in res["overrides"] else ""}
+        row = {"Ticker": t, "Mercado": MARKET_LABELS.get(res["mkt"].get(t, ""), ""), "Moneda": quote_ccy(t), "Peso": w}
+        if pv and t in pv["ests"]:
+            e = pv["ests"][t]
+            row["Esperado 12 m (análisis)"] = e["mu"]
+            row["Confianza"] = e["level"]
+            row["Histórico (referencia)"] = res.get("hist_mu", res["mu"]).get(t, np.nan)
+        else:
+            row["Retorno esp. (MXN)"] = res["mu"].get(t, np.nan)
+        row["Riesgo (MXN)"] = res["vol"].get(t, np.nan)
+        row["Retorno fijado"] = "CETES" if t in res["overrides"] else ""
         pa = (res.get("stability") or {}).get("per_asset", {}).get(t)
         if pa:
             row["Estabilidad"] = f"{pa['label']} · {pa['lo']:.0%}–{pa['hi']:.0%}"
@@ -497,7 +519,9 @@ def _actions(res: dict) -> None:
         cetes_source=res["cfg"]["cetes_source"], gbm_enabled=res["cfg"]["gbm_enabled"],
         gbm_rule=res["cfg"]["gbm_rule"], built_at=res["built_at"], bench=res["cfg"].get("bench"),
         extra=buildlab.extra_to_settings(res["cfg"]["extra"]) if buildlab.extra_active(res["cfg"].get("extra")) else None,
-        fees=_fees_from_state() if fees_mod.active(_fees_from_state()) else None)
+        fees=_fees_from_state() if fees_mod.active(_fees_from_state()) else None,
+        est_mu=(res.get("est_mu_used") or None) if res.get("est_used") else None,
+        est_date=res["built_at"] if res.get("est_used") else None)
     tw = {t: round(w, 4) for t, w in res["weights"].items() if w >= 0.001}
     s = sum(tw.values())
     tw = {t: round(w / s, 4) for t, w in tw.items()}
@@ -541,7 +565,7 @@ def _actions(res: dict) -> None:
         if st.button("💾 Guardar como portafolio nuevo", width="stretch", key="bld_save", disabled=(not nm or not confirm)):
             if st.session_state.get("private_mode"):
                 st.warning("Modo privado: no se escribe nada.")
-            elif save_built_portfolio(nm, tw, bs, bench):
+            elif save_built_portfolio(nm, tw, bs, bench, estimate_log=st.session_state.get("estimate_log")):
                 st.session_state["_bld_saved"] = nm
                 st.rerun()
         saved = st.session_state.get("_bld_saved")
@@ -581,29 +605,34 @@ def _render_stability(res: dict) -> None:
 def _render_summary(res: dict) -> None:
     ret, vol, sharpe = res["stats"]
     cfg = res["cfg"]
+    pv = be.portfolio_view(res)
+    hret = res.get("hist_stats", res["stats"])[0]       # retorno solo-historial (si se eligió con estimaciones, `ret` ya las trae)
+    if pv:      # cifra principal: rendimiento esperado por análisis (12 m, en pesos); el histórico queda como referencia
+        be.headline_cards(pv)
+        st.caption(f"Confianza **{pv['port']['level']}** · es un escenario con supuestos, no un pronóstico (detalle en la pestaña «Rendimiento esperado»). "
+                   "Abajo, el histórico queda como referencia.")
     k1, k2, k3, k4 = st.columns(4)
     with k1:
-        kpi_card("Retorno esperado", f"{ret:.1%}", "estimado del pasado · no es pronóstico", accent=C_GREEN if ret > 0 else C_RED)
+        kpi_card("Histórico (referencia)" if pv else "Retorno esperado", f"{hret:.1%}",
+                 "retorno estimado con el historial · no es pronóstico", accent=C_MUTED if pv else (C_GREEN if hret > 0 else C_RED))
     with k2:
         kpi_card("Riesgo", f"{vol:.1%}", "volatilidad anual", accent=C_GOLD)
     with k3:
         kpi_card("Sharpe", f"{sharpe:.2f}", f"vs. CETES {cfg['cetes']:.2%}", accent=C_BLUE)
     with k4:
         kpi_card("Activos", f"{len(res['weights'])}", f"{sum(1 for m in res['by_market'] if res['by_market'][m])} mercados")
-    st.caption("El retorno esperado es la estimación del optimizador con el historial (ya recortada hacia abajo), en pesos. "
+    st.caption("El retorno histórico es la estimación del optimizador con el historial (ya recortada hacia abajo), en pesos. "
                "Sirve para comparar opciones entre sí; para ver qué tan bien funciona el método, usa la pestaña «Fuera de muestra».")
     if res["overrides"]:
         st.caption("🏦 Retorno fijado por la regla GBM (CETES " + f"{cfg['cetes']:.2%}" + "): " +
                    ", ".join(f"{t} {v:.2%}" for t, v in res["overrides"].items()))
     _render_stability(res)
-    wt = _weights_table(res)
-    for c in ("Peso", "Retorno esp. (MXN)", "Riesgo (MXN)"):
+    wt = _weights_table(res, pv)
+    pct_cols = [c for c in ("Peso", "Esperado 12 m (análisis)", "Histórico (referencia)", "Retorno esp. (MXN)", "Riesgo (MXN)") if c in wt]
+    for c in pct_cols:
         wt[c] = wt[c] * 100
-    st.dataframe(wt, hide_index=True, width="stretch", height=35 * (len(wt) + 1) + 3, column_config={
-        "Peso": st.column_config.NumberColumn("Peso", format="%.1f%%"),
-        "Retorno esp. (MXN)": st.column_config.NumberColumn("Retorno esp. (MXN)", format="%.1f%%"),
-        "Riesgo (MXN)": st.column_config.NumberColumn("Riesgo (MXN)", format="%.1f%%"),
-    })
+    st.dataframe(wt, hide_index=True, width="stretch", height=35 * (len(wt) + 1) + 3,
+                 column_config={c: st.column_config.NumberColumn(c, format="%.1f%%") for c in pct_cols})
 
 
 def _render_result(res: dict) -> None:
@@ -622,26 +651,31 @@ def _render_result(res: dict) -> None:
             st.caption("No se detuvo la construcción: se siguió con el resto. Motivos:")
             st.dataframe(pd.DataFrame({"Ticker": list(gone), "Motivo": list(gone.values())}), hide_index=True,
                          width="stretch", height=min(35 * (len(gone) + 1) + 3, 280))
-    tabs = st.tabs(["Resumen", "Reparto", "Métricas", "Historial", "Frontera y correlación", "Monte Carlo", "Estrés",
-                    "Fuera de muestra", "Estrategias"])
+    tabs = st.tabs(["Resumen", "Rendimiento esperado", "Reparto", "Métricas", "Historial", "Frontera y correlación", "Monte Carlo",
+                    "Estrés", "Fuera de muestra", "Estrategias"])
     with tabs[0]:
         _render_summary(res)
     with tabs[1]:
-        ba.render_split(res, _render_market_chart)
+        be.render_tab(res)
     with tabs[2]:
-        ba.render_metrics(res)
+        ba.render_split(res, _render_market_chart)
     with tabs[3]:
-        ba.render_history(res)
+        ba.render_metrics(res)
     with tabs[4]:
+        ba.render_history(res)
+    with tabs[5]:
         _render_frontier(res)
         _render_corr(res)
-    with tabs[5]:
-        ba.render_montecarlo(res)
     with tabs[6]:
-        ba.render_stress(res)
+        ba.render_montecarlo(res)
     with tabs[7]:
-        ba.render_oos(res)
+        ba.render_stress(res)
     with tabs[8]:
+        ba.render_oos(res)
+        if res.get("est_used"):
+            st.caption("ℹ️ Esta prueba usa solo el historial: los precios objetivo de analistas de fechas pasadas no existen, así que el "
+                       "método por análisis no se puede probar hacia atrás.")
+    with tabs[9]:
         ba.render_compare(res)
     _render_buy_list(res)
     _actions(res)
@@ -843,6 +877,8 @@ def tab_builder() -> None:
         extra = {"min_w": min_w / 100, "max_sector": max_sector / 100, "max_vol": max_vol / 100,
                  "max_beta": float(max_beta), "min_dy": min_dy / 100, "fixed": {t: v / 100 for t, v in fixed.items()}}
 
+    est_cfg, est_on = be.settings_ui()
+
     st.markdown("<br>", unsafe_allow_html=True)
     prof = st.session_state.get("bld_profile", "Personalizado")
     go_btn = st.button("🏗️ Construir portafolio", type="primary", key="bld_go", disabled=(not ok_total or len(tickers) < 2))
@@ -851,7 +887,8 @@ def tab_builder() -> None:
     cfg_now = dict(tickers=tickers, mkt=mkt, alloc=alloc, max_assets=int(max_assets), max_w=float(max_w),
                    strategy=strategy, years=int(years), cetes=float(cetes), cetes_source=cetes_src,
                    gbm_enabled=bool(gbm_on), gbm_rule=dict(GBM_RULE), n_clusters=int(n_clusters),
-                   max_cluster_w=float(max_cluster_w), profile=prof, bench=bench, extra=extra, stable=bool(stable))
+                   max_cluster_w=float(max_cluster_w), profile=prof, bench=bench, extra=extra, stable=bool(stable),
+                   est_on=bool(est_on), est_cfg=est_cfg)
     if go_btn:
         bar = st.progress(0.0, text="Descargando precios…")
 
@@ -860,6 +897,12 @@ def tab_builder() -> None:
         try:
             with loading("Descargando precios, eligiendo y optimizando…", "both"):
                 st.session_state["build_result"] = _build(cfg_now, _prog)
+            _r = st.session_state["build_result"]
+            if _r and not _r.get("error"):
+                try:
+                    be.log_current(_r, label="al construir")          # bitácora: cada estimación queda guardada con su fecha
+                except Exception:
+                    pass
         except Exception as e:           # un fallo inesperado (datos raros, Yahoo a medias) no debe tumbar la página
             st.session_state["build_result"] = {"error": "No se pudo construir el portafolio por un problema con los datos "
                                                          f"({type(e).__name__}: {str(e)[:160]}). Intenta de nuevo; si se repite, "
