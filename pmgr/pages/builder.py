@@ -252,6 +252,12 @@ def _build(cfg: dict, progress=None) -> dict:
 # PRESENTACIÓN
 # ─────────────────────────────────────────────────────────────
 
+# Claves que la presentación necesita; un resultado sin alguna viene de una versión anterior de la app
+_RESULT_KEYS = frozenset({"weights", "stats", "rets", "chosen", "limits", "frontier", "corr", "mkt", "cfg", "bench", "bench_r",
+                          "spy_r", "px", "sector_of", "country_of", "dy_of", "fx_last", "universe_used", "built_at", "mu", "overrides",
+                          "violations", "vol", "extra_violations", "unavailable", "notes"})
+
+
 def _fmt_money(v: float, ccy: str) -> str:
     return f"MX${v:,.2f}" if ccy == "MXN" else f"${v:,.2f}"
 
@@ -769,6 +775,11 @@ def tab_builder() -> None:
         bar.empty()
 
     res = st.session_state.get("build_result")
+    if res and not res.get("error") and not _RESULT_KEYS.issubset(res):
+        # Resultado guardado por una versión anterior del código (la sesión sobrevive a un despliegue): se descarta
+        st.session_state.pop("build_result", None)
+        res = None
+        st.info("La app se actualizó y el resultado anterior ya no es compatible. Presiona **Construir portafolio** otra vez.")
     if not res:
         empty_state("Aún no has construido nada", "Define los mercados y presiona Construir: se eligen los mejores activos de cada "
                     "mercado, se optimiza en pesos y obtienes la lista de compra.", "🏗️")
