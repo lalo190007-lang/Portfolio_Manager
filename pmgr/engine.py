@@ -89,9 +89,11 @@ def compute_performance_metrics(returns: pd.Series, rf_annual: float = 0.0) -> d
     calmar = ann_return / abs(max_dd) if max_dd != 0 else 0.0
 
     # ── Sortino ───────────────────────────────────────────────────
-    # Desviación a la baja de Sortino: raíz del promedio de min(r − rf, 0)² sobre TODOS los días
+    # Definición estándar: (retorno medio anualizado − tasa libre de riesgo) / desviación a la baja anual, con la tasa libre de
+    # riesgo como retorno mínimo aceptable. La desviación a la baja es la raíz del promedio de min(r − rf, 0)² sobre TODOS los
+    # días. El numerador es el exceso medio (aritmético) anualizado, igual que en el Sharpe, no el retorno compuesto.
     sortino_vol = downside_deviation(returns, rf_daily)
-    sortino     = (ann_return - rf_annual) / sortino_vol if sortino_vol > 0 else 0.0
+    sortino     = excess.mean() * TRADING_DAYS / sortino_vol if sortino_vol > 0 else 0.0
 
     # ── Win rate, VaR, CVaR ───────────────────────────────────────
     win_rate = (returns > 0).mean()

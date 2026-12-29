@@ -10,6 +10,7 @@ ETFs de EE. UU., REITs, ETFs cripto) en dólares. Para comparar activos entre s�
 from __future__ import annotations
 
 import math
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -251,6 +252,45 @@ def _z(s: pd.Series) -> pd.Series:
     return pd.Series(0.0, index=s.index) if not sd else (s - s.mean()) / sd
 
 
+def _mean_abs_corr(rets: pd.DataFrame) -> pd.Series:
+    """Correlación absoluta media de cada activo contra todos (incluido él mismo), igual a `rets.corr().abs().mean()` pero ~3
+    veces más rápido: el bloque de columnas completas va con numpy y solo las que tienen huecos (pocas) usan el cálculo
+    por pares de pandas. Constantes → NaN, que pandas ya omitía en la media."""
+    X = rets.values.astype(float)
+    n = X.shape[1]
+    has_nan = np.isnan(X).any(axis=0)
+    full = np.where(~has_nan)[0]
+    out = np.full((n, n), np.nan)
+    if len(full) >= 2:
+        Z = X[:, full]
+        Z = Z - Z.mean(axis=0)
+        sd = np.sqrt((Z ** 2).sum(axis=0))
+        with np.errstate(invalid="ignore", divide="ignore"):
+            C = (Z.T @ Z) / np.outer(sd, sd)
+        C[:, sd < 1e-12] = np.nan
+        C[sd < 1e-12, :] = np.nan
+        out[np.ix_(full, full)] = C
+    if has_nan.any():
+        M = (~np.isnan(X)).astype(float)
+        X0 = np.nan_to_num(X, nan=0.0)
+        X2 = X0 ** 2
+        for j in np.where(has_nan)[0]:       # correlación por pares con solo los días en que ambos cotizan
+            mj, xj = M[:, j], X0[:, j]
+            n_ = M.T @ mj
+            sx, sy = X0.T @ mj, M.T @ xj
+            sxx, syy, sxy = X2.T @ mj, M.T @ (xj ** 2), X0.T @ xj
+            with np.errstate(invalid="ignore", divide="ignore"):
+                cov = sxy - sx * sy / n_
+                var = (sxx - sx ** 2 / n_) * (syy - sy ** 2 / n_)
+                cj = cov / np.sqrt(var)
+            cj[(n_ < 2) | (var <= 1e-24)] = np.nan
+            out[j, :] = cj
+            out[:, j] = cj
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)       # una columna sin ninguna correlación definida da NaN, como en pandas
+        return pd.Series(np.nanmean(np.abs(out), axis=0), index=rets.columns)
+
+
 def score_assets(prices: pd.DataFrame) -> pd.DataFrame:
     """Puntaje por activo con SOLO el historial recibido: seguridad (Sharpe + menor caída máxima), diversificación
     (baja correlación media) y momentum (12 m, 3 m y precio vs. media de 200 días). Misma idea que Bueno.py
@@ -263,8 +303,7 @@ def score_assets(prices: pd.DataFrame) -> pd.DataFrame:
     sharpe = (mean_ann / vol_ann.replace(0, np.nan)).fillna(0.0)
     mdd = (px / px.cummax() - 1.0).min()
     risk = _z(sharpe) + _z(-mdd.abs())
-    corr = rets.corr().abs()
-    div = _z(-corr.mean())
+    div = _z(-_mean_abs_corr(rets))
     n = len(px)
     mom12 = px.pct_change(252).iloc[-1] if n > 252 else pd.Series(0.0, index=px.columns)
     mom3 = px.pct_change(63).iloc[-1] if n > 63 else pd.Series(0.0, index=px.columns)
@@ -275,7 +314,7 @@ def score_assets(prices: pd.DataFrame) -> pd.DataFrame:
 
 
 def select_best(prices: pd.DataFrame, alloc_pct: dict[str, float], max_assets: int, max_w: float,
-                mkt: dict[str, str], min_obs: int = 120) -> dict:
+                mkt: dict[str, str], min_obs: int = 120, score_offsets: tuple = (0,), score_decay: float = 1.0) -> dict:
     """Elige los mejores activos de cada mercado en proporción a su peso.
 
     `prices`: precios (en una misma moneda) de TODO el universo candidato, hasta la fecha de decisión.
@@ -298,15 +337,39 @@ def select_best(prices: pd.DataFrame, alloc_pct: dict[str, float], max_assets: i
     if msgs:
         return {"selected": [], "by_market": {}, "scores": pd.DataFrame(), "dropped": dropped, "messages": messages}
     scores = score_assets(px) if len(valid_cols) >= 2 else pd.DataFrame()
+    slices = [scores["total"]] if len(scores) else []
+    if len(scores) and len(score_offsets) > 1:
+        # Estabilidad: el puntaje es el promedio del puntaje en varias fechas de corte (misma ventana, terminando unos días
+        # antes). Un activo que solo sale bien parado por lo que pasó en los últimos días ya no gana por eso.
+        slices, wts = [], []
+        for i, k in enumerate(score_offsets):
+            if k == 0:
+                slices.append(scores["total"])
+            elif len(px) - k >= min_obs:
+                slices.append(score_assets(px.iloc[:len(px) - k])["total"].reindex(valid_cols))
+            else:
+                continue
+            wts.append(score_decay ** i)           # los cortes más viejos pesan menos (no se pierde del todo la recencia)
+        W_ = pd.concat(slices, axis=1)
+        wv = np.array(wts)
+        ok_ = W_.notna().values * wv
+        avg = pd.Series((W_.fillna(0.0).values * wv).sum(axis=1) / np.where(ok_.sum(axis=1) > 0, ok_.sum(axis=1), np.nan), index=W_.index)
+        scores = scores.copy()
+        scores["total"] = avg.reindex(scores.index).fillna(scores["total"])
     selected: list[str] = []
     by_market: dict[str, list[str]] = {}
+    freq: dict[str, float] = {}
     for m, n in n_by_m.items():
         cands = [c for c in valid_cols if mkt.get(c) == m]
         top = scores.loc[cands, "total"].sort_values(ascending=False).head(n).index.tolist()
         by_market[m] = top
         selected += top
+        if len(slices) > 1:       # en cuántos cortes habría entrado cada activo por su propio puntaje
+            for sl in slices:
+                for t in sl.reindex(cands).dropna().sort_values(ascending=False).head(n).index:
+                    freq[t] = freq.get(t, 0.0) + 1.0 / len(slices)
     return {"selected": selected, "by_market": by_market, "scores": scores, "dropped": dropped,
-            "messages": messages}
+            "messages": messages, "sel_freq": freq}
 
 
 # ─────────────────────────────────────────────────────────────
@@ -372,33 +435,27 @@ def returns_from_prices(prices_mxn: pd.DataFrame, tickers: list[str]) -> pd.Data
 
 def buy_list(weights: dict[str, float], prices: dict, capital_usd: float, fx: float,
              mkt: dict[str, str], whole_shares: bool = False, min_weight: float = 0.0005,
-             fees: dict | None = None) -> pd.DataFrame:
+             fees: dict | None = None, limits: dict | None = None, max_w: float | None = None,
+             fill_leftover: bool = True) -> pd.DataFrame:
     """Lista de compra. `prices` = salida de fetch_live_prices: para .MX se usa `price_native` (pesos) y para el
     resto `price` (dólares). Cada fila va en la moneda en que se compra el activo; además trae el monto en USD y
     en MXN. Columnas: Ticker, Mercado, Peso, Moneda, Precio, Títulos, Monto, Monto USD, Monto MXN.
 
     Con `fees` (ver `pmgr.fees`): el presupuesto de cada activo incluye su comisión, así que monto + comisión nunca
     pasa de lo que le toca y el total nunca pasa del capital. Agrega: Comisión (en su moneda), Comisión %, Total
-    orden, Total USD, Total MXN, Comisión USD, Comisión MXN y Aviso. Sin `fees` (o todo en cero) sale igual que antes."""
+    orden, Total USD, Total MXN, Comisión USD, Comisión MXN y Aviso. Sin `fees` (o todo en cero) sale igual que antes.
+
+    Con títulos enteros sobra efectivo (lo que no alcanza para un título de cada activo). Si `fill_leftover`, ese sobrante se
+    reparte comprando, uno a uno, un título del activo que más debajo de su peso objetivo esté, mientras alcance (con su
+    comisión) y no se rompa el peso máximo por activo (`max_w`) ni el tope de su mercado (`limits`). Un mercado por
+    debajo de su mínimo se atiende primero. Nunca se pasa del capital."""
     use_fees = fees is not None and fees_mod.active(fees)
     fz = fees_mod.normalize(fees) if use_fees else None
     rows = []
-    for t, w in sorted(weights.items(), key=lambda kv: -kv[1]):
-        if w < min_weight:
-            continue
-        info = prices.get(t, {}) or {}
-        ccy = quote_ccy(t)
-        px = float(info.get("price_native" if ccy == "MXN" else "price", 0.0) or 0.0)
-        target_usd = capital_usd * w
-        target_native = target_usd * fx if ccy == "MXN" else target_usd
-        if px <= 0:
-            rows.append({"Ticker": t, "Mercado": MARKET_LABELS.get(mkt.get(t, ""), mkt.get(t, "")), "Peso": w,
-                         "Moneda": ccy, "Precio": np.nan, "Títulos": np.nan, "Monto": np.nan,
-                         "Monto USD": np.nan, "Monto MXN": np.nan})
-            continue
-        sched = fees_mod.schedule_for(t, fz) if use_fees else None
-        budget = fees_mod.max_amount_for_budget(target_native, sched) if use_fees else target_native
-        sh = math.floor(budget / px + 1e-9) if whole_shares else (fees_mod.floor_to(budget / px, 6) if use_fees else round(budget / px, 6))
+    state: dict[str, dict] = {}       # solo los activos con precio: lo que se compra y se puede ajustar
+
+    def _row(t: str, w: float, px: float, ccy: str, sh: float) -> dict:
+        sched = state[t]["sched"]
         amt = sh * px
         usd = amt / fx if ccy == "MXN" else amt
         mxn = amt if ccy == "MXN" else amt * fx
@@ -419,8 +476,158 @@ def buy_list(weights: dict[str, float], prices: dict, capital_usd: float, fx: fl
             row.update({"Comisión": fee, "Comisión %": pct, "Total orden": tot,
                         "Total USD": tot / fx if ccy == "MXN" else tot, "Total MXN": tot if ccy == "MXN" else tot * fx,
                         "Comisión USD": fusd, "Comisión MXN": fmxn, "Aviso": aviso})
-        rows.append(row)
+        return row
+
+    order = []
+    for t, w in sorted(weights.items(), key=lambda kv: -kv[1]):
+        if w < min_weight:
+            continue
+        info = prices.get(t, {}) or {}
+        ccy = quote_ccy(t)
+        px = float(info.get("price_native" if ccy == "MXN" else "price", 0.0) or 0.0)
+        target_usd = capital_usd * w
+        target_native = target_usd * fx if ccy == "MXN" else target_usd
+        if px <= 0:
+            row_np = {"Ticker": t, "Mercado": MARKET_LABELS.get(mkt.get(t, ""), mkt.get(t, "")), "Peso": w,
+                      "Moneda": ccy, "Precio": np.nan, "Títulos": np.nan, "Monto": np.nan,
+                      "Monto USD": np.nan, "Monto MXN": np.nan}
+            if use_fees:       # mismas columnas que una fila normal: sin ellas, una lista sin ningún precio rompía la página
+                row_np.update({"Comisión": np.nan, "Comisión %": np.nan, "Total orden": np.nan, "Total USD": np.nan,
+                               "Total MXN": np.nan, "Comisión USD": np.nan, "Comisión MXN": np.nan, "Aviso": ""})
+            rows.append(row_np)
+            order.append(None)
+            continue
+        sched = fees_mod.schedule_for(t, fz) if use_fees else None
+        budget = fees_mod.max_amount_for_budget(target_native, sched) if use_fees else target_native
+        sh = math.floor(budget / px + 1e-9) if whole_shares else fees_mod.floor_to(budget / px, 6)     # siempre hacia abajo: nunca pasa del capital
+        state[t] = {"w": w, "px": px, "ccy": ccy, "sched": sched, "sh": sh}
+        rows.append(_row(t, w, px, ccy, sh))
+        order.append(t)
+
+    if whole_shares and fill_leftover and state:
+        _fill_leftover(state, capital_usd, fx, mkt, limits, max_w, use_fees)
+        rows = [r if t is None else _row(t, state[t]["w"], state[t]["px"], state[t]["ccy"], state[t]["sh"])
+                for r, t in zip(rows, order)]
     return pd.DataFrame(rows)
+
+
+def _fill_leftover(state: dict, capital_usd: float, fx: float, mkt: dict, limits: dict | None, max_w: float | None,
+                   use_fees: bool, tol: float = 2e-3) -> None:
+    """Reparte el efectivo que sobró (ver `buy_list`). Modifica `state[t]["sh"]`. Todo se mide en USD."""
+    def usd(native: float, ccy: str) -> float:
+        return native / fx if ccy == "MXN" else native
+
+    def cost_native(st_: dict, sh: float) -> float:
+        amt = sh * st_["px"]
+        return amt + (fees_mod.fee_for_amount(amt, st_["sched"]) if use_fees else 0.0)
+
+    spent = sum(usd(cost_native(v, v["sh"]), v["ccy"]) for v in state.values())
+    for _ in range(20000):
+        remaining = capital_usd - spent
+        vals = {t: usd(v["sh"] * v["px"], v["ccy"]) for t, v in state.items()}
+        total = sum(vals.values())
+        mw: dict[str, float] = {}
+        for t, vv in vals.items():
+            mw[mkt.get(t, "")] = mw.get(mkt.get(t, ""), 0.0) + vv
+        best, best_key = None, None
+        for t, v in state.items():
+            extra = usd(cost_native(v, v["sh"] + 1) - cost_native(v, v["sh"]), v["ccy"])
+            if extra > remaining + 1e-9:       # no alcanza (con su comisión)
+                continue
+            add = usd(v["px"], v["ccy"])
+            tot_new = total + add
+            if max_w is not None and (vals[t] + add) / tot_new > max_w + tol:
+                continue
+            m = mkt.get(t, "")
+            lo_hi = (limits or {}).get(m)
+            if lo_hi is not None and (mw.get(m, 0.0) + add) / tot_new > lo_hi[1] + tol:
+                continue
+            below_min = bool(lo_hi is not None and total > 0 and mw.get(m, 0.0) / total < lo_hi[0] - tol)
+            deficit = v["w"] - (vals[t] / total if total > 0 else 0.0)
+            key = (below_min, deficit)
+            if best_key is None or key > best_key:
+                best, best_key = t, key
+        if best is None:
+            break
+        spent += usd(cost_native(state[best], state[best]["sh"] + 1) - cost_native(state[best], state[best]["sh"]), state[best]["ccy"])
+        state[best]["sh"] += 1
+
+
+def min_capital_for_limits(weights: dict[str, float], prices: dict, fx: float, mkt: dict[str, str],
+                           limits: dict, max_w: float, fees: dict | None = None, start_usd: float = 100.0,
+                           step: float = 1.12, max_steps: int = 70) -> float | None:
+    """Capital (USD) más chico, a partir de `start_usd` y en pasos de ~12 %, con el que la lista de compra con títulos
+    enteros ya cumple los límites por mercado y el peso máximo por activo. None si ni subiendo el capital ~2,000 veces."""
+    cap = max(float(start_usd), 1.0)
+    for _ in range(max_steps):
+        bl = buy_list(weights, prices, cap, fx, mkt, whole_shares=True, fees=fees, limits=limits, max_w=max_w)
+        ok = bl.dropna(subset=["Precio"]) if len(bl) else bl
+        if len(ok) and not realized_check(ok, mkt, limits, max_w)[1]:
+            return cap
+        cap *= step
+    return None
+
+
+def realized_check(bl: pd.DataFrame, mkt: dict[str, str], limits: dict[str, tuple[float, float]], max_w: float,
+                   tol: float = 2e-3) -> tuple[dict[str, float], list[str]]:
+    """Pesos REALES de la lista de compra (monto comprado de cada activo / total comprado) y qué límites se rompen.
+    Con títulos enteros el redondeo mueve los pesos: aquí se comprueba que los límites por mercado y el peso máximo
+    por activo se sigan cumpliendo de verdad en lo que se va a comprar, no solo en los pesos teóricos."""
+    ok = bl.dropna(subset=["Precio"]) if len(bl) else bl
+    tot = float(ok["Monto MXN"].sum()) if len(ok) else 0.0
+    if tot <= 0:
+        return {}, ["Con este capital no alcanza para comprar ningún título."]
+    rw = {r["Ticker"]: float(r["Monto MXN"]) / tot for _, r in ok.iterrows()}
+    msgs = limit_violations(rw, mkt, limits, tol)
+    msgs += [f"{t} pesa {w:.1%} (máximo por activo {max_w:.0%})" for t, w in sorted(rw.items(), key=lambda kv: -kv[1])
+             if w > max_w + tol]
+    return rw, msgs
+
+
+# ─────────────────────────────────────────────────────────────
+# ACTIVOS QUE CASI NO COTIZAN (su riesgo medido no es real)
+# ─────────────────────────────────────────────────────────────
+
+STALE_MAX_FLAT = 0.5      # más de la mitad de los días con el mismo precio
+STALE_MAX_RUN = 15        # o ~3 semanas seguidas sin cambiar (los feriados duran 1–5 días)
+
+
+def native_prices(px_mxn: pd.DataFrame, fx: pd.Series) -> pd.DataFrame:
+    """Inverso de `to_mxn`: precios en la moneda en que cotiza cada activo (para ver si el PRECIO cambió, sin
+    que el tipo de cambio de cada día lo disfrace)."""
+    out = px_mxn.copy()
+    fx_a = fx.reindex(fx.index.union(out.index)).ffill().bfill().reindex(out.index)
+    for c in out.columns:
+        if not is_mxn_ticker(c):
+            out[c] = out[c] / fx_a
+    return out
+
+
+def stale_assets(px_mxn: pd.DataFrame, fx: pd.Series, max_flat: float = STALE_MAX_FLAT,
+                 max_run: int = STALE_MAX_RUN, min_obs: int = 60) -> dict[str, str]:
+    """{ticker: motivo} de los activos cuyo precio casi no se mueve porque casi no se opera (típico de algunas
+    FIBRAs y emisoras ilíquidas, o de un ticker que ya no cotiza y se rellena con el último precio). Su volatilidad y su
+    correlación medidas son falsas (parecen seguros y sin relación con nada) y el optimizador los premia; además un
+    solo dato malo después de semanas sin cambios se ve como un salto enorme."""
+    nat = native_prices(px_mxn, fx)
+    r = nat.pct_change(fill_method=None)
+    out: dict[str, str] = {}
+    for c in nat.columns:
+        x = r[c].dropna()
+        if len(x) < min_obs:
+            continue
+        flat = (x.abs() < 1e-9).values
+        frac = float(flat.mean())
+        run = 0
+        for v in flat[::-1]:
+            if not v:
+                break
+            run += 1
+        if frac > max_flat:
+            out[c] = f"el precio no cambió en {frac:.0%} de los días (casi no cotiza): su riesgo y su correlación no se pueden medir"
+        elif run > max_run:
+            out[c] = f"su precio no cambia desde hace {run} días (sin cotización reciente)"
+    return out
 
 
 # ─────────────────────────────────────────────────────────────

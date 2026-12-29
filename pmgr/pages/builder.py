@@ -83,7 +83,9 @@ from pmgr.universe import (
     market_limits,
     market_weights,
     market_map,
+    min_capital_for_limits,
     mxn_price_frame_batched,
+    realized_check,
     returns_from_prices,
 )
 
@@ -162,7 +164,7 @@ def _init_state() -> None:
                  ("bld_capital_mxn", 0.0), ("bld_capital_usd", 0.0), ("bld_bench", buildlab.DEFAULT_BENCH),
                  ("bld_bench_custom", ""), ("bld_min_w", 0.0), ("bld_max_sector", 100), ("bld_max_vol", 0.0),
                  ("bld_max_beta", 0.0), ("bld_min_dy", 0.0), ("bld_fixed", []), ("bld_fixed_w", {}),
-                 ("bld_mc_sc", "Neutral"), ("bld_mc_manual", 8.0), ("bld_mc_init", 100000.0), ("bld_mc_monthly", 0.0),
+                 ("bld_stable", True), ("bld_mc_sc", "Neutral"), ("bld_mc_manual", 8.0), *[(f"bld_mc_lam_{k}", v) for k, v in buildlab.MC_SHARPE.items()], ("bld_mc_init", 100000.0), ("bld_mc_monthly", 0.0),
                  ("bld_mc_goal", 0.0), ("bld_oos_years", 1), *_FEE_DEFAULTS.items()):
         st.session_state.setdefault(k, v)
 
@@ -227,7 +229,7 @@ def _build(cfg: dict, progress=None) -> dict:
         if buildlab.STRESS_BENCH in px_all.columns else None
     sector_of, country_of, dy_of = labels_for(tickers, "sector"), labels_for(tickers, "country"), dividend_of(tickers)
 
-    core = run_pipeline(px, cfg, mkt, bench_r, sector_of, dy_of, unavailable=gone)
+    core = run_pipeline(px, cfg, mkt, bench_r, sector_of, dy_of, unavailable=gone, fx=fx_hist)
     if "error" in core:
         return core
     notes = core["notes"]
@@ -244,7 +246,7 @@ def _build(cfg: dict, progress=None) -> dict:
         **core, "frontier": frontier, "universe_used": list(chosen),
         "corr": rets[[t for t in chosen if t in w]].corr(), "mkt": mkt, "cfg": cfg, "fx_last": float(fx_hist.iloc[-1]),
         "built_at": str(_today_mx()), "bench": bench, "bench_r": bench_r, "spy_r": spy_r, "px": px,
-        "sector_of": sector_of, "country_of": country_of, "dy_of": dy_of, "dl_failed": failed_dl,
+        "sector_of": sector_of, "country_of": country_of, "dy_of": dy_of, "dl_failed": failed_dl, "fx": fx_hist,
     }
 
 
@@ -255,7 +257,31 @@ def _build(cfg: dict, progress=None) -> dict:
 # Claves que la presentación necesita; un resultado sin alguna viene de una versión anterior de la app
 _RESULT_KEYS = frozenset({"weights", "stats", "rets", "chosen", "limits", "frontier", "corr", "mkt", "cfg", "bench", "bench_r",
                           "spy_r", "px", "sector_of", "country_of", "dy_of", "fx_last", "universe_used", "built_at", "mu", "overrides",
-                          "violations", "vol", "extra_violations", "unavailable", "notes"})
+                          "violations", "vol", "extra_violations", "unavailable", "notes", "fx", "stability"})
+
+
+_CFG_LABELS = {"alloc": "% por mercado", "max_assets": "máximo de activos", "max_w": "peso máximo por activo",
+               "strategy": "estrategia", "years": "historial", "cetes": "CETES", "gbm_enabled": "regla GBM",
+               "n_clusters": "grupos", "max_cluster_w": "peso máximo por grupo", "bench": "benchmark", "extra": "ajustes de límites",
+               "stable": "estabilizar"}
+
+
+def _cfg_changes(built: dict, now: dict) -> list[str]:
+    """Qué controles son distintos a los que se usaron al construir (para no tomar un resultado viejo por nuevo)."""
+    out = []
+    if set(built.get("tickers", [])) != set(now.get("tickers", [])):
+        out.append("universo")
+    for k, label in _CFG_LABELS.items():
+        a, b = built.get(k), now.get(k)
+        if k == "cetes":
+            same = abs(float(a) - float(b)) < 1e-9
+        elif k == "extra":
+            same = buildlab.extra_to_settings(a) == buildlab.extra_to_settings(b)
+        else:
+            same = a == b
+        if not same:
+            out.append(label)
+    return out
 
 
 def _fmt_money(v: float, ccy: str) -> str:
@@ -337,9 +363,14 @@ def _render_corr(res: dict) -> None:
 def _weights_table(res: dict) -> pd.DataFrame:
     rows = []
     for t, w in sorted(res["weights"].items(), key=lambda kv: -kv[1]):
-        rows.append({"Ticker": t, "Mercado": MARKET_LABELS.get(res["mkt"].get(t, ""), ""), "Moneda": quote_ccy(t),
-                     "Peso": w, "Retorno esp. (MXN)": res["mu"].get(t, np.nan), "Riesgo (MXN)": res["vol"].get(t, np.nan),
-                     "Retorno fijado": "CETES" if t in res["overrides"] else ""})
+        row = {"Ticker": t, "Mercado": MARKET_LABELS.get(res["mkt"].get(t, ""), ""), "Moneda": quote_ccy(t),
+               "Peso": w, "Retorno esp. (MXN)": res["mu"].get(t, np.nan), "Riesgo (MXN)": res["vol"].get(t, np.nan),
+               "Retorno fijado": "CETES" if t in res["overrides"] else ""}
+        pa = (res.get("stability") or {}).get("per_asset", {}).get(t)
+        if pa:
+            row["Estabilidad"] = f"{pa['label']} · {pa['lo']:.0%}–{pa['hi']:.0%}"
+            row["Se elige en"] = f"{pa['sel']:.0%} de los cortes" if pa.get("sel") is not None else "—"
+        rows.append(row)
     return pd.DataFrame(rows)
 
 
@@ -369,13 +400,17 @@ def _render_buy_list(res: dict) -> pd.DataFrame | None:
         st.info("Indica el capital para ver cuántos títulos comprar de cada activo.")
         return None
     prices = fetch_live_prices(tuple(sorted(res["weights"])))
-    bl = buy_list(res["weights"], prices, cap_usd, fx, res["mkt"], whole_shares=whole, fees=fees_cfg if use_fees else None)
+    bl = buy_list(res["weights"], prices, cap_usd, fx, res["mkt"], whole_shares=whole, fees=fees_cfg if use_fees else None,
+                  limits=res["limits"], max_w=res["cfg"]["max_w"])
     if bl.empty:
         return None
     no_px = bl[bl["Precio"].isna()]["Ticker"].tolist()
     if no_px:
         st.warning("Sin precio actual para: **" + ", ".join(no_px) + "** (no entran en la lista de compra).")
     ok = bl.dropna(subset=["Precio"])
+    if ok.empty:
+        st.error("No se pudo obtener el precio actual de ningún activo (Yahoo no respondió). Intenta de nuevo en unos minutos.")
+        return None
     if use_fees:
         spent_usd, spent_mxn = float(ok["Total USD"].sum()), float(ok["Total MXN"].sum())     # con comisiones
         fee_usd, fee_mxn = float(ok["Comisión USD"].sum()), float(ok["Comisión MXN"].sum())
@@ -395,6 +430,29 @@ def _render_buy_list(res: dict) -> pd.DataFrame | None:
     with ks[-1]:
         kpi_card("Sobrante", _m(max(cap_mxn - spent_mxn, 0.0), "MXN"),
                  f"≈ {_fmt_money(max(cap_usd - spent_usd, 0.0), 'USD')}", accent=C_GOLD)
+    rw, rmsgs = realized_check(ok, res["mkt"], res["limits"], res["cfg"]["max_w"])
+    ms = float((res["cfg"].get("extra") or {}).get("max_sector", 1.0))
+    if ms < 1 and rw:            # tope por sector del usuario, medido sobre lo que realmente se compra
+        acc: dict = {}
+        for t, sec in buildlab.sector_groups(list(rw), res["sector_of"]).items():
+            acc[sec] = acc.get(sec, 0.0) + rw[t]
+        rmsgs += [f"sector {sec} pesa {v:.1%} (máximo {ms:.0%})" for sec, v in acc.items() if v > ms + 2e-3]
+    if rmsgs:
+        hint = ""
+        if whole:
+            mc = min_capital_for_limits(res["weights"], prices, fx, res["mkt"], res["limits"], res["cfg"]["max_w"],
+                                        fees=fees_cfg if use_fees else None, start_usd=max(cap_usd, 1.0))
+            hint = (f"Con títulos enteros los límites se cumplen a partir de aproximadamente **{_fmt_money(mc * fx, 'MXN')}** "
+                    f"(≈ {_fmt_money(mc, 'USD')}). " if mc else
+                    "Con títulos enteros no se cumplen los límites ni subiendo mucho el capital (algún activo cuesta demasiado "
+                    "para su peso). ")
+        st.warning("⚠️ **Con este capital NO es posible cumplir todos tus límites**" +
+                   (" (ya se repartió el sobrante hacia los activos más por debajo de su peso, sin pasar el capital ni los topes)"
+                    if whole else "") + ":\n- " + "\n- ".join(rmsgs).replace("$", "\\$") +
+                   "\n\n" + hint.replace("$", "\\$") + "Sube el capital, apaga «Solo títulos enteros» si tu broker permite "
+                   "fracciones, o acepta la diferencia.")
+    elif rw:
+        st.caption("✅ Los pesos reales de esta lista, ya redondeados, cumplen los límites por mercado y el peso máximo por activo.")
     if use_fees:
         small = ok[ok["Aviso"] != ""]
         if len(small):
@@ -402,6 +460,7 @@ def _render_buy_list(res: dict) -> pd.DataFrame | None:
                 f"**{r['Ticker']}**: {r['Aviso']}" for _, r in small.iterrows()))
     show = pd.DataFrame({
         "Ticker": ok["Ticker"], "Mercado": ok["Mercado"], "Peso": ok["Peso"].map(lambda v: f"{v:.1%}"),
+        "Peso real": ok["Ticker"].map(lambda t: f"{rw.get(t, 0.0):.1%}"),
         "Moneda": ok["Moneda"],
         "Precio": [_fmt_money(p, c) for p, c in zip(ok["Precio"], ok["Moneda"])],
         "Títulos": ok["Títulos"].map(lambda v: f"{v:,.0f}" if whole else f"{v:,.4f}"),
@@ -410,9 +469,9 @@ def _render_buy_list(res: dict) -> pd.DataFrame | None:
         "Monto MXN": ok["Monto MXN"].map(lambda v: f"MX${v:,.2f}"),
     })
     if use_fees:
-        show.insert(7, "Comisión (su moneda)", [_fmt_money(a, c) for a, c in zip(ok["Comisión"], ok["Moneda"])])
-        show.insert(8, "Comisión %", ok["Comisión %"].map(lambda v: f"{v:.2%}"))
-        show.insert(9, "Total orden (su moneda)", [_fmt_money(a, c) for a, c in zip(ok["Total orden"], ok["Moneda"])])
+        show.insert(8, "Comisión (su moneda)", [_fmt_money(a, c) for a, c in zip(ok["Comisión"], ok["Moneda"])])
+        show.insert(9, "Comisión %", ok["Comisión %"].map(lambda v: f"{v:.2%}"))
+        show.insert(10, "Total orden (su moneda)", [_fmt_money(a, c) for a, c in zip(ok["Total orden"], ok["Moneda"])])
         show["Aviso"] = ok["Aviso"].map(lambda v: "⚠️ " + v if v else "")
     st.dataframe(show, hide_index=True, width="stretch", height=35 * (len(show) + 1) + 3)
     st.caption("Cada activo se muestra en la moneda en que lo compras: dólares los de EE. UU. (sin .MX), pesos los .MX. "
@@ -497,6 +556,28 @@ def _actions(res: dict) -> None:
                     st.rerun()
 
 
+def _render_stability(res: dict) -> None:
+    """Indicador de estabilidad: qué tanto cambiaría el portafolio con otras fechas de corte y ventanas."""
+    stb = res.get("stability") or {}
+    if not stb:
+        if not res["cfg"].get("stable"):
+            st.caption("Estabilización apagada (Opciones avanzadas): el resultado sale de una sola corrida, así que mover unos días la fecha "
+                       "o quitar un activo del universo puede cambiarlo bastante.")
+        return
+    acc = {"Alta": C_GREEN, "Media": C_GOLD, "Baja": C_RED}[stb["label"]]
+    c1, c2, c3 = st.columns([1, 1, 2.2], vertical_alignment="center")
+    with c1:
+        kpi_card("Estabilidad del portafolio", f"{stb['overall']:.0%}", f"{stb['label']} · {stb['n_runs']} corridas", accent=acc)
+    with c2:
+        if stb.get("sel_overall") is not None:
+            kpi_card("Consistencia al elegir", f"{stb['sel_overall']:.0%}", "cortes en que se elegiría cada activo", accent=C_BLUE)
+    with c3:
+        st.caption(f"Se repitió la optimización con {stb['n_runs']} combinaciones de fecha de corte y ventana (los mismos activos). "
+                   f"**Estabilidad** = 100 % menos lo que cambia el portafolio, en promedio, entre una corrida y el resultado "
+                   f"(el peor caso mueve {stb['turnover_max']:.0%} del portafolio). Alta ≥ 85 %, Media ≥ 70 %. En la tabla, cada activo trae "
+                   "el rango de su peso entre corridas y en qué parte de los cortes lo habría elegido el puntaje.")
+
+
 def _render_summary(res: dict) -> None:
     ret, vol, sharpe = res["stats"]
     cfg = res["cfg"]
@@ -514,6 +595,7 @@ def _render_summary(res: dict) -> None:
     if res["overrides"]:
         st.caption("🏦 Retorno fijado por la regla GBM (CETES " + f"{cfg['cetes']:.2%}" + "): " +
                    ", ".join(f"{t} {v:.2%}" for t, v in res["overrides"].items()))
+    _render_stability(res)
     wt = _weights_table(res)
     for c in ("Peso", "Retorno esp. (MXN)", "Riesgo (MXN)"):
         wt[c] = wt[c] * 100
@@ -722,6 +804,11 @@ def tab_builder() -> None:
         n_clusters = st.slider("Grupos de activos parecidos", 2, 8, key="bld_nclusters")
         max_cluster_w = st.slider("Peso máximo por grupo (%)", 20, 100, key="bld_maxcluster",
                                   help="Solo con la estrategia Equilibrada.") / 100
+        stable = st.toggle("Estabilizar el resultado", key="bld_stable",
+                           help="Elige con el promedio del puntaje en 4 fechas de corte y promedia los pesos de 8 optimizaciones "
+                                "(4 cortes × 2 ventanas) de esos mismos activos. Así mover unos días la fecha, o quitar un activo "
+                                "del universo, cambia mucho menos el portafolio. Respeta igual los límites y el máximo de activos. "
+                                "Apágalo para ver el resultado de una sola corrida.")
     with st.expander("Ajustes de límites (peso mínimo, sector, volatilidad, beta, dividendo, activos fijos)"):
         st.caption("Todos son opcionales y están apagados por defecto. Si dos ajustes se contradicen (por ejemplo, "
                    "dividendo alto y beta baja), el resultado te avisa cuál no se pudo cumplir.")
@@ -761,17 +848,22 @@ def tab_builder() -> None:
     go_btn = st.button("🏗️ Construir portafolio", type="primary", key="bld_go", disabled=(not ok_total or len(tickers) < 2))
     if not ok_total:
         st.caption("Ajusta los porcentajes por mercado para que sumen 100%.")
-    if go_btn:
-        cfg = dict(tickers=tickers, mkt=mkt, alloc=alloc, max_assets=int(max_assets), max_w=float(max_w),
+    cfg_now = dict(tickers=tickers, mkt=mkt, alloc=alloc, max_assets=int(max_assets), max_w=float(max_w),
                    strategy=strategy, years=int(years), cetes=float(cetes), cetes_source=cetes_src,
                    gbm_enabled=bool(gbm_on), gbm_rule=dict(GBM_RULE), n_clusters=int(n_clusters),
-                   max_cluster_w=float(max_cluster_w), profile=prof, bench=bench, extra=extra)
+                   max_cluster_w=float(max_cluster_w), profile=prof, bench=bench, extra=extra, stable=bool(stable))
+    if go_btn:
         bar = st.progress(0.0, text="Descargando precios…")
 
         def _prog(done: int, total: int, text: str) -> None:
             bar.progress(min(done / max(total, 1), 1.0), text=text)
-        with loading("Descargando precios, eligiendo y optimizando…", "both"):
-            st.session_state["build_result"] = _build(cfg, _prog)
+        try:
+            with loading("Descargando precios, eligiendo y optimizando…", "both"):
+                st.session_state["build_result"] = _build(cfg_now, _prog)
+        except Exception as e:           # un fallo inesperado (datos raros, Yahoo a medias) no debe tumbar la página
+            st.session_state["build_result"] = {"error": "No se pudo construir el portafolio por un problema con los datos "
+                                                         f"({type(e).__name__}: {str(e)[:160]}). Intenta de nuevo; si se repite, "
+                                                         "quita del universo los activos más raros o cambia el historial."}
         bar.empty()
 
     res = st.session_state.get("build_result")
@@ -789,4 +881,8 @@ def tab_builder() -> None:
         for n in res.get("notes", []):
             st.caption("ℹ️ " + n)
         return
+    changed = _cfg_changes(res["cfg"], cfg_now)
+    if changed:
+        st.warning("⚠️ **Cambiaste ajustes después de construir** (" + ", ".join(changed) + "). Lo que ves abajo todavía es el "
+                   "resultado de la configuración anterior: presiona **Construir portafolio** para actualizarlo.")
     _render_result(res)

@@ -282,21 +282,36 @@ def render_montecarlo(res: dict) -> None:
                "pero NO supone que se repita su rendimiento pasado (que está inflado por haber elegido lo que mejor salió): "
                "parte de una tasa supuesta (CETES + una prima) que tú eliges.")
     c1, c2 = st.columns([1.4, 1], gap="large")
+    pr_vol = float(pr.std() * (252 ** 0.5))
     with c1:
         sc_opts = list(buildlab.MC_SCENARIOS) + [buildlab.MC_HISTORICAL, "Manual"]
         sc = st.radio("Tasa anual compuesta supuesta", sc_opts, key="bld_mc_sc", horizontal=True,
-                      help="Conservador = CETES · Neutral = CETES + 3 puntos · Optimista = CETES + 6 puntos (nunca más de lo "
-                           "que rindió en el historial). «Histórico» usa todo el rendimiento pasado, que en un portafolio "
-                           "elegido por haber rendido bien está inflado: solo para comparar.")
+                      help="La tasa es CETES + una prima por riesgo: Sharpe supuesto × volatilidad del portafolio (tope "
+                           f"{buildlab.MC_PREMIUM_CAP * 100:.0f} puntos; nunca más de lo que rindió en el historial). Conservador = sin prima, "
+                           "Neutral = Sharpe 0.20, Optimista = Sharpe 0.40; puedes editar el Sharpe supuesto. «Histórico» usa todo el "
+                           "rendimiento pasado, que en un portafolio elegido por haber rendido bien está inflado: solo para comparar.")
+        sharpe = None
+        if sc in buildlab.MC_SCENARIOS:
+            sharpe = st.number_input("Prima por riesgo (Sharpe supuesto)", min_value=0.0, max_value=buildlab.MC_SHARPE_CAP, step=0.05,
+                                     format="%.2f", key=f"bld_mc_lam_{sc}",
+                                     help="Cuántos puntos de retorno sobre CETES se supone que paga cada punto de volatilidad. "
+                                          f"Tope {buildlab.MC_SHARPE_CAP:.2f}: ningún mercado de largo plazo da de forma sostenida "
+                                          "mucho más. Es un supuesto tuyo, no un dato.")
     with c2:
         if sc == "Manual":
             mu = st.number_input("Tasa anual (%)", min_value=-30.0, max_value=60.0, step=0.5, key="bld_mc_manual") / 100
         else:
-            mu = buildlab.assumed_return(hist, cfg["cetes"], sc)
-            st.metric("Tasa supuesta", f"{mu:.1%}", help=f"CETES {cfg['cetes']:.2%} + la prima del escenario. "
+            mu = buildlab.assumed_return(hist, cfg["cetes"], sc, pr_vol, sharpe)
+            st.metric("Tasa supuesta", f"{mu:.1%}", help=f"CETES {cfg['cetes']:.2%} + la prima por riesgo. "
                                                          f"En el historial el portafolio rindió {hist:.1%} (en muestra).")
             if sc == buildlab.MC_HISTORICAL:
                 st.caption("⚠️ Usa el rendimiento pasado completo: casi seguro es más optimista que el futuro.")
+            else:
+                prem = buildlab.mc_premium(pr_vol, sharpe)
+                capped = " · limitada a lo que rindió el historial" if mu < cfg["cetes"] + prem - 1e-9 else ""
+                at_cap = " (tope)" if prem >= buildlab.MC_PREMIUM_CAP - 1e-9 else ""
+                st.caption(f"Supuesto: CETES {cfg['cetes']:.2%} + {sharpe:.2f} × volatilidad {pr_vol:.1%} = prima {prem:.1%}{at_cap}"
+                           f"{capped}.")
     d1, d2, d3 = st.columns(3, gap="large")
     with d1:
         init = st.number_input("Capital inicial (MXN)", min_value=0.0, step=10000.0, format="%.0f", key="bld_mc_init")
@@ -398,6 +413,17 @@ def render_oos(res: dict) -> None:
     lab = _lab(res)
     st.caption("Para saber si el método funciona de verdad: se elige y optimiza usando SOLO datos hasta una fecha de corte (mismos "
                "filtros y ajustes) y luego se mide qué pasó con esos pesos DESPUÉS, datos que el método nunca vio.")
+    try:
+        from pmgr.catalog import load_catalog
+        fecha = load_catalog().get("date") or "la fecha en que se guardaron las listas"
+    except Exception:
+        fecha = "la fecha en que se guardaron las listas"
+    st.warning(f"**Esta prueba es más favorable de lo que habría sido en la vida real (sesgo de supervivencia).** El universo son "
+               f"las empresas y fondos que están en los índices **hoy**: las que quebraron, se deslistaron o salieron del índice en "
+               f"estos años ya no están, y las que están pasaron por algo parecido a ganarse su lugar. Además los filtros de "
+               f"capitalización, liquidez, dividendo y sector, y la etiqueta de sector de cada activo, son los de las listas guardadas "
+               f"el **{fecha}**, no los que se habrían visto en la fecha de corte, y se usa la tasa CETES de hoy para toda la ventana. "
+               "Úsala para comparar métodos entre sí (con el mismo sesgo), no como el rendimiento que habrías obtenido.")
     yrs = st.radio("Años que se apartan para medir", [1, 2], key="bld_oos_years", horizontal=True)
     if st.button("Correr prueba fuera de muestra", key="bld_oos_go"):
         with loading("Eligiendo y optimizando con datos hasta el corte…", "both"):

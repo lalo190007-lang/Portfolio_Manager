@@ -217,21 +217,32 @@ def metrics_vs_benchmark(w: dict, rets: pd.DataFrame, bench_r: pd.Series | None,
 # ─────────────────────────────────────────────────────────────
 
 MC_HORIZONS = (1, 3, 5, 10)
-MC_SCENARIOS = {          # prima SUPUESTA sobre CETES (no sale del historial: el historial elegido está inflado)
-    "Conservador": 0.0, "Neutral": 0.03, "Optimista": 0.06,
-}
+# La prima sobre CETES es lo que se SUPONE que el mercado paga por cada punto de riesgo (volatilidad) que se asume:
+#   prima = Sharpe supuesto × volatilidad del portafolio, con tope. Así un portafolio más riesgoso supone una prima mayor y
+# uno casi sin riesgo supone casi nada (antes era la misma para cualquiera). Con una volatilidad de 15 % los tres escenarios
+# dan 0, 3 y 6 puntos, como antes.
+MC_SHARPE = {"Conservador": 0.0, "Neutral": 0.20, "Optimista": 0.40}     # Sharpe supuesto por escenario (editable en pantalla)
+MC_SHARPE_CAP = 0.60       # ningún mercado de largo plazo da más de ~0.5 de Sharpe de forma sostenida: tope al supuesto del usuario
+MC_PREMIUM_CAP = 0.10      # y la prima total nunca pasa de 10 puntos sobre CETES, sin importar la volatilidad
+MC_SCENARIOS = MC_SHARPE   # compatibilidad: los nombres de los escenarios
 MC_HISTORICAL = "Histórico (solo referencia)"
 
 
-def assumed_return(hist_ann: float, rf: float, scenario: str) -> float:
-    """Retorno anual compuesto SUPUESTO. Los escenarios parten de CETES y suman una prima fija (0, 3 o 6 puntos) que no
-    depende de lo que rindió el portafolio, porque lo elegido por haber rendido bien en el pasado exagera lo que vendrá.
+def mc_premium(vol: float, sharpe: float) -> float:
+    """Prima supuesta sobre CETES = Sharpe supuesto (0 a `MC_SHARPE_CAP`) × volatilidad, con tope `MC_PREMIUM_CAP`."""
+    lam = min(max(float(sharpe), 0.0), MC_SHARPE_CAP)
+    return float(min(lam * max(float(vol), 0.0), MC_PREMIUM_CAP))
+
+
+def assumed_return(hist_ann: float, rf: float, scenario: str, vol: float, sharpe: float | None = None) -> float:
+    """Retorno anual compuesto SUPUESTO. Los escenarios parten de CETES y suman una prima que depende del RIESGO del portafolio
+    (`mc_premium`), no de lo que rindió: lo elegido por haber rendido bien en el pasado exagera lo que vendrá.
     Nunca supone MÁS de lo que rindió en el historial (si el historial fue peor, se usa el historial).
-    «Histórico» usa todo el rendimiento pasado: es solo para comparar."""
+    `sharpe` reemplaza el supuesto del escenario (el usuario lo edita). «Histórico» usa todo el rendimiento pasado: solo para comparar."""
     if scenario == MC_HISTORICAL:
         return float(hist_ann)
-    prem = MC_SCENARIOS.get(scenario, 0.03)
-    return float(rf + min(prem, hist_ann - rf))
+    lam = MC_SHARPE.get(scenario, MC_SHARPE["Neutral"]) if sharpe is None else sharpe
+    return float(rf + min(mc_premium(vol, lam), hist_ann - rf))
 
 
 def monte_carlo(port_r: pd.Series, mu_annual: float, initial: float, monthly: float = 0.0, goal: float | None = None,

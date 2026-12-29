@@ -70,6 +70,17 @@ TERMS: dict[str, str] = {
     "Stop loss": "Precio al que decides vender para limitar la pérdida.",
     "Aportado neto": "Lo que has puesto de tu bolsillo: compras menos ventas.",
     "Rendimiento por acción": "Cuánto rindió cada acción mientras la tuviste, sin importar cuánto dinero pusiste en ella.",
+    "Fuera de muestra": "Prueba honesta: el portafolio se arma usando solo datos ANTERIORES a una fecha y luego se mide qué pasó DESPUÉS, que "
+                        "el método no conocía. Es la mejor señal de si el resultado se sostiene o solo se ajustó al pasado.",
+    "Monte Carlo": "Miles de futuros posibles armados con retazos de la historia real del portafolio. No predice: muestra el rango de "
+                   "resultados razonables (peor 5 %, mediana, mejor 5 %) y qué tan probable es perder o llegar a tu meta.",
+    "Aporte al riesgo": "Cuánto del riesgo total del portafolio viene de cada activo. Puede ser muy distinto de su peso: "
+                        "un activo de 10 % que se mueve mucho puede aportar 25 % del riesgo.",
+    "Peso real": "El peso de cada activo en lo que de verdad se compra, ya con títulos enteros. Se aleja del peso objetivo "
+                 "cuando el capital es chico.",
+    "Estabilidad": "Qué tanto cambiaría el portafolio si se construyera con otra fecha de corte u otra ventana de historia. Alta = "
+                   "casi lo mismo; Baja = el resultado depende mucho de qué días se miraron.",
+    "Número efectivo de activos": "Cuántos activos del mismo tamaño darían la misma diversificación que tu portafolio.",
 }
 
 _ALIASES = {  # nombre alterno → término canónico
