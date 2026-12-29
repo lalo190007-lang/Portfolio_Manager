@@ -55,6 +55,7 @@ from pmgr.mktcal import (
 from pmgr.pages.dash_widgets import (
     WINDOWS,
     calendar_html,
+    monthly_returns,
     donut_html,
     hero_html,
     pnl_list_html,
@@ -283,13 +284,8 @@ def tab_dashboard() -> None:
                 bench_c = _bs / _bs.iloc[0] * 100
 
     # ── Retornos mensuales ────────────────────────────────────
-    _monthly_hero: dict[int, dict[int, float]] = {}  # {year: {month: ret}}
-    if port_c is not None and len(port_c) > 5:
-        _dr_hero = port_c.pct_change().dropna()
-        _mr_hero = ((_dr_hero + 1).resample("ME").prod() - 1)
-        for _ts, _rv in _mr_hero.items():
-            _y, _m = _ts.year, _ts.month
-            _monthly_hero.setdefault(_y, {})[_m] = float(_rv)
+    _monthly_hero = monthly_returns(port_c)          # {year: {month: ret}}
+    _monthly_bench = monthly_returns(bench_c)        # mismas fechas que el portafolio
 
     _mv = None
     if (df_live["Var. Día %"].abs() > 0).any():
@@ -306,7 +302,7 @@ def tab_dashboard() -> None:
         pnl_parts=(float(unrealized_pnl), float(total_realized_pnl), float(_pnl_data.get("total_dividends", 0.0)))),
         unsafe_allow_html=True)
     if _monthly_hero:
-        st.markdown(calendar_html(_monthly_hero), unsafe_allow_html=True)
+        st.markdown(calendar_html(_monthly_hero, _monthly_bench, bench), unsafe_allow_html=True)
 
     CHART_COLORS = [C_BLUE, C_GREEN, C_GOLD, C_PURPLE, C_ORANGE, C_PINK, C_CYAN, C_GREEN_MD,
                     C_GOLD_LT, C_PURPLE_LT, C_RED, C_CYAN_LT]

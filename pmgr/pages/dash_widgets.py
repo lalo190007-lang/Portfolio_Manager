@@ -220,8 +220,42 @@ def hero_html(*, nav: float, fx: float, cost_total: float, cash: float | None, d
 # CALENDARIO DE RENDIMIENTO MENSUAL
 # ─────────────────────────────────────────────────────────────
 
-def calendar_html(data: dict) -> str:
-    """data = {año: {mes: retorno}}. Tarjeta con estadísticas a la izquierda y un mosaico de meses."""
+def monthly_returns(series: pd.Series | None) -> dict:
+    """{año: {mes: retorno}} a partir de una curva de valor (la misma cuenta para portafolio y benchmark)."""
+    out: dict[int, dict[int, float]] = {}
+    if series is None or len(series) <= 5:
+        return out
+    monthly = (series.pct_change().dropna() + 1).resample("ME").prod() - 1
+    for ts, r in monthly.items():
+        out.setdefault(ts.year, {})[ts.month] = float(r)
+    return out
+
+
+def _compound(returns) -> float:
+    return float(np.prod([1 + r for r in returns]) - 1)
+
+
+def _cmp_tiles(values: dict, year: int, tip: str, fmt) -> str:
+    """Fila compacta de 12 meses (benchmark o diferencia); el color sigue el signo del valor."""
+    tiles = ""
+    for mo in range(1, 13):
+        v = values.get(mo)
+        if v is None:
+            tiles += f'<div class="pm-mo sm empty"><i>{_MESES[mo - 1]}</i><b>—</b></div>'
+            continue
+        a = min(0.85, 0.16 + min(1.0, abs(v) / 0.10) * 0.69)
+        rgb = RGB_GREEN if v >= 0 else RGB_RED
+        tiles += (f'<div class="pm-mo sm" style="--tile:rgba({rgb},{a:.2f});--ink:{C_BG if a > 0.55 else C_TEXT};'
+                  f'--c:{_sign_clr(v)};" title="{tip} · {_MESES[mo - 1]} {year}: {fmt(v)}">'
+                  f'<i>{_MESES[mo - 1]}</i><b>{fmt(v)}</b></div>')
+    return tiles
+
+
+def calendar_html(data: dict, bench_data: dict | None = None, bench: str = "") -> str:
+    """
+    data = {año: {mes: retorno}}. Tarjeta con estadísticas y un mosaico de meses. Con `bench_data`
+    (mismo formato) agrega bajo cada año la fila del benchmark y la diferencia en puntos.
+    """
     if not data:
         return ""
     all_m = [(y, m, r) for y, ms in sorted(data.items()) for m, r in sorted(ms.items())]
@@ -230,7 +264,11 @@ def calendar_html(data: dict) -> str:
     worst = min(all_m, key=lambda x: x[2])
     pos = sum(1 for r in vals if r > 0)
     last_year = max(data)
-    ytd = float(np.prod([1 + r for r in data[last_year].values()]) - 1)
+    ytd = _compound(data[last_year].values())
+    bench_data = bench_data or {}
+    name = html.escape(bench)
+    # Solo se comparan los meses que tienen dato en los dos
+    common = {y: [m for m in sorted(ms) if m in bench_data.get(y, {})] for y, ms in data.items()}
     # racha actual de meses en la misma dirección
     streak, sgn = 0, (1 if all_m[-1][2] >= 0 else -1)
     for _, _, r in reversed(all_m):
@@ -244,8 +282,16 @@ def calendar_html(data: dict) -> str:
             + stat("Mejor mes", f"{_MESES[best[1] - 1]} {best[0] % 100:02d} · {best[2]:+.1%}", C_GREEN)
             + stat("Peor mes", f"{_MESES[worst[1] - 1]} {worst[0] % 100:02d} · {worst[2]:+.1%}", C_RED)
             + stat("Meses positivos", f"{pos} de {len(vals)} ({pos / len(vals):.0%})")
-            + stat("Racha actual", f"{streak} {'al alza' if sgn > 0 else 'a la baja'}", _sign_clr(sgn))
-            + '</div>')
+            + stat("Racha actual", f"{streak} {'al alza' if sgn > 0 else 'a la baja'}", _sign_clr(sgn)))
+    n_common = sum(len(ms) for ms in common.values())
+    if n_common:
+        won = sum(1 for y, ms in common.items() for m in ms if data[y][m] > bench_data[y][m])
+        if common[last_year]:
+            diff = (_compound(data[last_year][m] for m in common[last_year])
+                    - _compound(bench_data[last_year][m] for m in common[last_year]))
+            side += stat(f"vs {name} {last_year}", f"{diff * 100:+.1f} pts", _sign_clr(diff))
+        side += stat(f"Meses sobre {name}", f"{won} de {n_common} ({won / n_common:.0%})")
+    side += '</div>'
     rows = ""
     i = 0
     for yr in sorted(data):
@@ -264,9 +310,22 @@ def calendar_html(data: dict) -> str:
                       f'--d:{i * 35}ms;" title="{_MESES[mo - 1]} {yr}: {r:+.2%}"><i>{_MESES[mo - 1]}</i>'
                       f'<b>{r:+.1%}</b></div>')
             i += 1
-        y_ret = float(np.prod([1 + r for r in data[yr].values()]) - 1)
-        rows += (f'<div class="pm-cal-row"><span class="pm-cal-y">{yr}</span><div class="pm-cal-tiles">{tiles}</div>'
+        y_ret = _compound(data[yr].values())
+        block = (f'<div class="pm-cal-row"><span class="pm-cal-y">{yr}</span><div class="pm-cal-tiles">{tiles}</div>'
                  f'<span class="pm-cal-t" style="color:{_sign_clr(y_ret)};">{y_ret:+.1%}</span></div>')
+        months = common.get(yr)
+        if months:
+            b_vals = {m: bench_data[yr][m] for m in months}
+            d_vals = {m: data[yr][m] - bench_data[yr][m] for m in months}
+            b_ret = _compound(b_vals.values())
+            d_ret = _compound(data[yr][m] for m in months) - b_ret
+            block += (f'<div class="pm-cal-row"><span class="pm-cal-y">{name}</span><div class="pm-cal-tiles">'
+                      f'{_cmp_tiles(b_vals, yr, name, lambda v: f"{v:+.1%}")}</div>'
+                      f'<span class="pm-cal-t" style="color:{_sign_clr(b_ret)};">{b_ret:+.1%}</span></div>'
+                      f'<div class="pm-cal-row"><span class="pm-cal-y">Dif.</span><div class="pm-cal-tiles">'
+                      f'{_cmp_tiles(d_vals, yr, f"Tú menos {name}, en puntos", lambda v: f"{v * 100:+.1f}")}</div>'
+                      f'<span class="pm-cal-t" style="color:{_sign_clr(d_ret)};">{d_ret * 100:+.1f}</span></div>')
+        rows += f'<div class="pm-cal-block">{block}</div>'
     return (f'<div class="pm-cal"><div class="pm-cal-k">RETORNOS MENSUALES</div>{side}'
             f'<div class="pm-cal-grid">{rows}</div></div>')
 

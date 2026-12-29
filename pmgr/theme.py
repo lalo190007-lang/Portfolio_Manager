@@ -642,6 +642,8 @@ html[data-pm-private="1"] [data-testid="stDataFrame"], html[data-pm-private="1"]
 .pm-cal-st b { font-family: var(--serif); font-weight: 500; font-size: 1.15rem; }
 .pm-cal-grid { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .pm-cal-row { display: grid; grid-template-columns: 44px 1fr 72px; align-items: center; gap: 12px; }
+.pm-cal-block { display: flex; flex-direction: column; gap: 6px; }
+.pm-mo.sm { padding: 8px 2px; } .pm-mo.sm b { font-size: .76rem; }
 .pm-cal-y { font-family: var(--mono); font-size: .76rem; color: var(--text-dim); }
 .pm-cal-t { font-family: var(--mono); font-size: .9rem; font-weight: 700; text-align: right; }
 .pm-cal-tiles { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 8px; }
