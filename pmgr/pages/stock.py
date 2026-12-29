@@ -138,6 +138,10 @@ def tab_stock_deep_dive() -> None:
         st.error(f"No se pudieron obtener datos: {d.get('error','desconocido') if d else 'sin datos'}")
         return
 
+    if d.get("ccy") == "MXN":
+        st.caption(f"🇲🇽 **{selected}** cotiza en pesos (MXN). Todos los precios y montos de esta página se muestran "
+                   f"en **dólares** (tipo de cambio actual ≈ {float(d.get('fx') or 0):.2f} MXN por USD).")
+
     # Datos de la posición del usuario
     pos_row  = hdf[hdf["Ticker"] == selected]
     shares   = float(pos_row["Shares"].iloc[0])  if not pos_row.empty else 0.0

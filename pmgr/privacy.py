@@ -9,7 +9,7 @@ from __future__ import annotations
 import streamlit as st
 
 # Páginas que se ocultan en modo privado (editan datos o están llenas de montos de operaciones)
-READONLY_HIDDEN_PAGES = {"portfolio", "rebalanceo", "alertas"}
+READONLY_HIDDEN_PAGES = {"portfolio", "construir", "rebalanceo", "alertas"}
 _TRUE = {"1", "true", "si", "sí", "yes", "on"}
 
 

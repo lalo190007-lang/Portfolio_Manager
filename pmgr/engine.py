@@ -24,9 +24,12 @@ from pmgr.config import (
     TRADING_DAYS,
     _today_mx,
     _txns_fingerprint,
+    is_mxn_ticker,
 )
 from pmgr.data import (
+    FX_MISSING,
     _yf_errors_dict,
+    fx_for_index,
 )
 from pmgr.storage import (
     _load_anthropic_key,
@@ -264,6 +267,8 @@ def init_state() -> None:
         "manual_profiles":   {},
         # recordatorios de rebalanceo (None = valores por omisión de pmgr.reminders)
         "reb_reminder":      None,
+        # ajustes con que se construyó el portafolio en Construir (None = portafolio normal)
+        "build_settings":    None,
     }
     for k, v in defaults.items():
         if k not in st.session_state:
@@ -474,14 +479,54 @@ def apply_split_adjustments(txns: pd.DataFrame, splits: dict) -> pd.DataFrame:
     return df
 
 
-def adjusted_transactions_df() -> pd.DataFrame:
-    """Log de transacciones en unidades post-split. Úsalo para TODO cálculo (posiciones,
-    costo promedio, P&L, TWR…); `transactions_df()` queda para mostrar/editar el log tal cual se guardó."""
+# ─────────────────────────────────────────────────────────────
+# MONEDA — las transacciones de tickers .MX se capturan en PESOS y se convierten AL CALCULAR
+# ─────────────────────────────────────────────────────────────
+# Igual que los splits: el log guardado nunca se modifica. El precio de cada compra, venta, ajuste y
+# dividendo de un ticker .MX se divide entre el USD/MXN de SU FECHA, de modo que costo promedio, P&L,
+# TWR, XIRR y efectivo quedan en dólares (con el efecto del tipo de cambio incluido). Depósitos y retiros
+# (ticker CASH) son siempre en dólares.
+_FX_TYPES = ("BUY", "SELL", "ADJUSTMENT", "DIVIDEND")
+
+
+def apply_fx_conversion(txns: pd.DataFrame) -> pd.DataFrame:
+    """Copia de `txns` con el Price de los tickers .MX en dólares. Idempotente (marca attrs['fx_adjusted']).
+    Sin tipo de cambio disponible, esas filas se EXCLUYEN (y se anotan en FX_MISSING): nunca se tratan
+    pesos como dólares."""
+    if txns.attrs.get("fx_adjusted"):
+        return txns
+    df = txns.copy()
+    info = {"rows": 0, "missing": []}
+    if not df.empty:
+        m = df["Ticker"].map(is_mxn_ticker) & df["Type"].isin(_FX_TYPES)
+        if m.any():
+            dates = pd.to_datetime(df.loc[m, "Date"], errors="coerce").fillna(pd.Timestamp(_today_mx())).dt.normalize()
+            fx = fx_for_index(pd.DatetimeIndex(dates))
+            if fx is None:
+                bad = sorted(set(df.loc[m, "Ticker"]))
+                FX_MISSING.update(bad)
+                info["missing"] = bad
+                df = df.loc[~m].reset_index(drop=True)
+            else:
+                FX_MISSING.difference_update(set(df.loc[m, "Ticker"]))
+                df.loc[m, "Price"] = df.loc[m, "Price"].values / fx.values
+                info["rows"] = int(m.sum())
+    df.attrs["fx_adjusted"] = True
+    df.attrs["fx_info"] = info
+    return df
+
+
+def adjusted_transactions_df(native: bool = False) -> pd.DataFrame:
+    """Log de transacciones en unidades post-split y EN DÓLARES. Úsalo para TODO cálculo (posiciones,
+    costo promedio, P&L, TWR…); `transactions_df()` queda para mostrar/editar el log tal cual se guardó.
+    `native=True`: sin convertir a dólares (los .MX quedan en pesos, como se capturaron): solo para mostrar
+    el costo en la moneda de cotización."""
     raw = transactions_df()
     if raw.empty:
         return raw
     tks = raw.loc[raw["Type"].isin(_SPLIT_TYPES), "Ticker"].unique().tolist()
-    return apply_split_adjustments(raw, get_splits(tks))
+    adj = apply_split_adjustments(raw, get_splits(tks))
+    return adj if native else apply_fx_conversion(adj)
 
 
 def _split_label(f: float) -> str:
@@ -725,7 +770,8 @@ def holdings_df() -> pd.DataFrame:
     # intermedia, o detectar/agregar un split, también recalcula
     cache_key = "_hdf_cache_" + _txns_fingerprint(
         [txns, [(r["Ticker"], str(r["Date"]), r["Factor"], r["Txns"])
-                for r in adj.attrs.get("split_info", [])]])
+                for r in adj.attrs.get("split_info", [])],
+        adj.attrs.get("fx_info", {}).get("missing", [])])      # sin USD/MXN, los .MX no entran: no cachear eso como bueno
 
     if cache_key not in st.session_state:
         # Invalidate any old cache entry

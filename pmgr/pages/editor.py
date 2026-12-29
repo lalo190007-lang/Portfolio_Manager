@@ -22,8 +22,11 @@ from pmgr.config import (
     CASH_TICKER,
     _today_mx,
     _txns_fingerprint,
+    is_mxn_ticker,
+    quote_ccy,
 )
 from pmgr.data import (
+    FX_MISSING,
     UNIVERSE,
     fetch_live_prices,
     fetch_range_data,
@@ -533,11 +536,13 @@ def tab_editor() -> None:
                 help="Escribe cualquier símbolo de Yahoo Finance si no aparece en la lista.",
             )
             txn_ticker = (txn_ticker or "").strip().upper()
-            if txn_ticker.endswith(".MX"):
-                st.warning("⚠️ Los tickers .MX cotizan en **pesos** y el portafolio suma todo "
-                           "en dólares: el valor y el P&L de esta posición saldrían mezclados. "
-                           "Si existe, usa el ADR o ETF en dólares.")
+            if is_mxn_ticker(txn_ticker):
+                st.info("🇲🇽 **Cotiza en pesos (MXN).** Captura el precio y los dividendos en **pesos**, tal como "
+                        "aparecen en tu broker: la app los convierte a dólares con el tipo de cambio de la fecha "
+                        "de la operación. El portafolio se muestra siempre en USD.")
 
+        ccy_t   = quote_ccy(txn_ticker) if tipo not in ("DEPOSIT", "WITHDRAW") else "USD"
+        sym_t   = "MX$" if ccy_t == "MXN" else "$"
         pos_row      = pos_now[pos_now["Ticker"] == txn_ticker] if not pos_now.empty else pd.DataFrame()
         owned_now    = float(pos_row["Shares"].iloc[0]) if not pos_row.empty else 0.0
 
@@ -568,7 +573,8 @@ def tab_editor() -> None:
 
         if is_cash:
             txn_shares = 0.0
-            txn_price = st.number_input("Monto ($USD):", min_value=0.0, step=1.0,
+            txn_price = st.number_input(f"Monto ({ccy_t}):" if ccy_t == "MXN" else "Monto ($USD):",
+                                        min_value=0.0, step=1.0,
                                         format="%.2f", key="txn_amt")
         else:
             tc1, tc2 = st.columns(2)
@@ -576,12 +582,12 @@ def tab_editor() -> None:
                 txn_shares = st.number_input("Títulos:", min_value=0.0, step=0.001,
                                              format="%.6f", key="txn_sh")
             with tc2:
-                txn_price = st.number_input("Precio ($):", min_value=0.0, step=0.01,
-                                            format="%.4f", key="txn_px")
-            live_px = fetch_live_prices((txn_ticker,)).get(txn_ticker, {}).get("price", 0) \
-                if txn_ticker else 0
+                txn_price = st.number_input(f"Precio ({ccy_t}):" if ccy_t == "MXN" else "Precio ($):",
+                                            min_value=0.0, step=0.01, format="%.4f", key="txn_px")
+            _lp = fetch_live_prices((txn_ticker,)).get(txn_ticker, {}) if txn_ticker else {}
+            live_px = _lp.get("price_native", _lp.get("price", 0)) or 0     # .MX: en pesos, como se captura
             if live_px > 0:
-                if st.button(f"↧ Usar precio de mercado (${live_px:,.2f})", key="txn_use_mkt"):
+                if st.button(f"↧ Usar precio de mercado ({sym_t}{live_px:,.2f})", key="txn_use_mkt"):
                     st.session_state["_txn_px_val"] = round(float(live_px), 4)
                     st.rerun()
         txn_date  = st.date_input("Fecha:", value=_today_mx(), key="txn_dt")
@@ -596,14 +602,14 @@ def tab_editor() -> None:
             _what = (f"{TXN_LABELS[tipo]} de <b style='color:{C_TEXT}'>{txn_ticker}</b>" if tipo == "DIVIDEND"
                      else TXN_LABELS[tipo] if is_cash
                      else f"{TXN_LABELS[tipo]} &nbsp;·&nbsp; {txn_shares:.6f} títulos de "
-                          f"<b style='color:{C_TEXT}'>{txn_ticker}</b>{pct_pos} &nbsp;·&nbsp; @ ${txn_price:.4f}")
+                          f"<b style='color:{C_TEXT}'>{txn_ticker}</b>{pct_pos} &nbsp;·&nbsp; @ {sym_t}{txn_price:.4f}")
             st.markdown(f"""
 <div style="background:rgba({RGB_TEXT},0.04);border-radius:10px;
             padding:12px 14px;margin-top:8px;font-family:{FONT_MONO};
             font-size:0.85rem;border:1px solid rgba({RGB_TEXT},0.07);">
   <span style="color:{color_prev};font-weight:700;">{_what}</span>
   <br><span style="color:{C_TEXT2};">Monto total: </span>
-  <b style="color:{color_prev};">${monto:,.2f}</b>
+  <b style="color:{color_prev};">{sym_t}{monto:,.2f}{" MXN" if ccy_t == "MXN" else ""}</b>
 </div>""", unsafe_allow_html=True)
 
         if st.button("✅ Confirmar Transacción", width="stretch", type="primary"):
@@ -632,8 +638,8 @@ def tab_editor() -> None:
                 })
                 st.session_state["transactions"] = txns
                 st.session_state["_flash"] = (
-                    f"✅ {TXN_LABELS[tipo]}: ${monto:,.2f}" if is_cash
-                    else f"✅ {TXN_LABELS[tipo]}: {txn_shares:.6f} × {txn_ticker} @ ${txn_price:.4f}")
+                    f"✅ {TXN_LABELS[tipo]}: {sym_t}{monto:,.2f}" if is_cash
+                    else f"✅ {TXN_LABELS[tipo]}: {txn_shares:.6f} × {txn_ticker} @ {sym_t}{txn_price:.4f}")
                 st.session_state["_txn_reset"] = True
                 st.rerun()
             else:
@@ -662,13 +668,18 @@ def tab_editor() -> None:
                 st.caption("Tipos: BUY compra · SELL venta · ADJUSTMENT ajuste de broker "
                            "(Títulos = reales, Precio = costo promedio) · DIVIDEND / DEPOSIT / "
                            "WITHDRAW (monto en Precio, Títulos = 0)")
+                if txns_df["Ticker"].map(is_mxn_ticker).any():
+                    st.caption("💱 **Moneda del Precio:** tickers **.MX → pesos (MXN)**; el resto y el efectivo "
+                               "(CASH) → dólares (USD). Los .MX se convierten a USD con el tipo de cambio de su fecha.")
                 edited_txns = st.data_editor(
                     txns_edit[["Ticker", "Type", "Shares", "Price", "Date", "Notes"]],
                     column_config={
                         "Ticker": st.column_config.TextColumn("Ticker", width="small"),
                         "Type":   st.column_config.SelectboxColumn("Tipo", options=TXN_TYPES, width="small"),
                         "Shares": st.column_config.NumberColumn("Títulos",   format="%.6f", min_value=0),
-                        "Price":  st.column_config.NumberColumn("Precio ($)", format="%.4f", min_value=0),
+                        "Price":  st.column_config.NumberColumn(
+                            "Precio ($ / MX$)", format="%.4f", min_value=0,
+                            help="Tickers .MX en pesos (MXN); los demás y CASH en dólares (USD)."),
                         "Date":   st.column_config.DateColumn("Fecha"),
                         "Notes":  st.column_config.TextColumn("Notas"),
                     },

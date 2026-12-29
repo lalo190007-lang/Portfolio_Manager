@@ -23,11 +23,13 @@ from pmgr.config import (
     _today_dt,
     _today_mx,
     _txns_fingerprint,
+    is_mxn_ticker,
 )
 from pmgr.data import (
     UNIVERSE,
     fetch_history,
     fetch_live_prices,
+    fx_now,
 )
 from pmgr.engine import (
     _push_undo,
@@ -36,6 +38,8 @@ from pmgr.engine import (
     recent_purchases,
 )
 from pmgr.optimizer import (
+    apply_mu_overrides,
+    get_constrained_frontier,
     STRATEGIES,
     _build_rebalance_ai_prompt,
     _build_rebalance_explanation,
@@ -55,6 +59,13 @@ from pmgr.pages.simulator import (
 )
 from pmgr.storage import (
     _load_anthropic_key,
+)
+from pmgr.universe import (
+    group_limits_from_settings,
+    limit_violations,
+    mu_overrides_from_settings,
+    mxn_price_frame,
+    returns_from_prices,
 )
 from pmgr.theme import (
     C_BLUE,
@@ -146,9 +157,9 @@ def _reb_settings() -> dict:
             )
         with c3:
             with st.popover("⚙️ Ajustes finos", width="stretch"):
-                comm = st.number_input("Comisión por operación ($)", min_value=0.0,
+                comm = st.number_input("Comisión por operación (USD)", min_value=0.0,
                                        step=0.5, key="reb_comm")
-                min_t = st.number_input("No operar montos menores a ($)", min_value=1.0,
+                min_t = st.number_input("No operar montos menores a (USD)", min_value=1.0,
                                         step=5.0, key="reb_min")
                 drift = st.slider(
                     "Ignorar desviaciones menores a (puntos %)",
@@ -156,6 +167,11 @@ def _reb_settings() -> dict:
                     help="Ej: 3 → una posición solo se toca si está a más de 3 puntos "
                          "porcentuales de su objetivo. Evita operaciones pequeñas.",
                 )
+        if st.session_state.get("build_settings") and cap > 0:
+            fx = fx_now()
+            if fx:
+                st.caption(f"Portafolio construido en pesos: este dinero se cuenta en USD (≈ MX\\${cap * fx:,.2f} al tipo "
+                           f"de cambio de hoy, {fx:,.4f}). Los activos .MX se compran en pesos; los demás, en dólares.")
     return {"capital": float(cap), "passive": mode == _REB_MODES[1],
             "commission": float(comm), "min_trade": float(min_t), "drift": drift / 100.0}
 
@@ -340,9 +356,30 @@ def _run_portfolio_optimization(
 
     end_h   = _today_dt()
     start_h = end_h - timedelta(days=365 * 3)
-    with st.spinner("Descargando historial (3 años)…"):
-        hist = fetch_history(universe + [bench],
-                             start_h.strftime("%Y-%m-%d"), end_h.strftime("%Y-%m-%d"))
+    # Portafolio construido en Construir: se optimiza igual que ahí (en pesos, con sus límites por mercado,
+    # la regla GBM y CETES como tasa libre de riesgo). Sin eso (portafolios normales) nada de esto aplica.
+    bs = st.session_state.get("build_settings")
+    use_bs = bool(bs) and bs.get("opt_currency") == "MXN"
+    if use_bs:
+        start_h = end_h - timedelta(days=int(365.25 * int(bs.get("years", 3))) + 7)
+        with st.spinner("Descargando historial en pesos…"):
+            try:
+                hist, _fx = mxn_price_frame(universe, start_h.strftime("%Y-%m-%d"),
+                                            (end_h + timedelta(days=1)).strftime("%Y-%m-%d"))
+            except RuntimeError as e:
+                st.error(str(e))
+                return False
+    else:
+        with st.spinner("Descargando historial (3 años)…"):
+            hist = fetch_history(universe + [bench],
+                                 start_h.strftime("%Y-%m-%d"), end_h.strftime("%Y-%m-%d"))
+
+    def _rets(cols: list[str]) -> pd.DataFrame:
+        return returns_from_prices(hist, cols) if use_bs else hist[cols].pct_change().dropna(how="all")
+
+    def _extras(tk: list[str]) -> tuple:
+        return (group_limits_from_settings(bs, tk), mu_overrides_from_settings(bs, tk)) if use_bs else (None, None)
+
     valid = [t for t in universe if not hist.empty and t in hist.columns
              and hist[t].notna().sum() > 30]
     no_data = [t for t in universe if t not in valid]
@@ -351,7 +388,7 @@ def _run_portfolio_optimization(
     if len(valid) < 2:
         st.error("No hay suficientes datos históricos para optimizar (se necesitan al menos 2 activos).")
         return False
-    ret_df = hist[valid].pct_change().dropna(how="all")
+    ret_df = _rets(valid)
 
     # ── Filtro técnico ────────────────────────────────────────
     tech_report = []
@@ -378,7 +415,7 @@ def _run_portfolio_optimization(
             tech_report = []
         else:
             valid = kept
-            ret_df = hist[valid].pct_change().dropna(how="all")
+            ret_df = _rets(valid)
 
     # El peso máximo debe permitir llegar a 100% con los activos disponibles
     feasible = 1.0 / len(valid) + 0.005
@@ -391,26 +428,33 @@ def _run_portfolio_optimization(
     extra_in = [t for t in extra if t in valid]
     if max_new is not None and max_new < len(extra_in):
         with st.spinner("Eligiendo los mejores candidatos nuevos…"):
+            _gl, _ov = _extras(valid)
             pre = optimize_to_target_weights(
                 valid, ret_df, rf_rate, strategy, max_w, n_clusters=n_clusters,
                 max_cluster_w=max_cluster_w, locked_tickers=locked, min_assets=2, max_assets=None,
-                current_weights=cur_w, stability=stability)
+                current_weights=cur_w, stability=stability, group_limits=_gl, mu_overrides=_ov)
         ranked = sorted(extra_in, key=lambda t: -pre.get(t, 0))
         drop = set(ranked[max_new:])
         if drop:
             valid = [t for t in valid if t not in drop]
-            ret_df = hist[valid].pct_change().dropna(how="all")
+            ret_df = _rets(valid)
             notes.append(f"Por el límite de activos nuevos se dejaron fuera: "
                          f"**{', '.join(sorted(drop))}**.")
 
+    gl, ov = _extras(valid)
     with st.spinner(f"Optimizando {len(valid)} activos…"):
         w = optimize_to_target_weights(
             valid, ret_df, rf_rate, strategy, max_w, n_clusters=n_clusters,
             max_cluster_w=max_cluster_w, locked_tickers=locked,
             min_assets=min(min_assets, len(valid)), max_assets=max_assets,
-            current_weights=cur_w, stability=stability)
+            current_weights=cur_w, stability=stability, group_limits=gl, mu_overrides=ov)
+    if use_bs and gl:
+        bad = limit_violations(w, bs.get("markets", {}), {m: tuple(v) for m, v in bs["market_limits"].items()})
+        if bad:
+            notes.append("⚠️ No se cumplen los límites por mercado con lo que elegiste (protegidos, límite de "
+                         "posiciones o peso máximo): " + "; ".join(bad) + ".")
 
-    mu_arr  = _robust_mu(ret_df, valid)
+    mu_arr  = apply_mu_overrides(_robust_mu(ret_df, valid), valid, ov)
     cov_arr = _robust_cov(ret_df, valid)
     w_arr   = np.array([w.get(t, 0) for t in valid])
     st.session_state.update({
@@ -421,7 +465,9 @@ def _run_portfolio_optimization(
         "opt_tech_report":       tech_report,
         "opt_cov":               cov_arr,
         "opt_stats":             _portfolio_stats(w_arr, mu_arr, cov_arr, rf_rate),
-        "opt_frontier":          get_frontier_points(valid, ret_df, rf_rate, max_w),
+        "opt_frontier":          (get_constrained_frontier(valid, ret_df, rf_rate, max_w, group_limits=gl,
+                                                           mu_overrides=ov)
+                                  if use_bs else get_frontier_points(valid, ret_df, rf_rate, max_w)),
         "opt_valid_t":           valid,
         "opt_mu":                dict(zip(valid, mu_arr)),
         "opt_vol_assets":        dict(zip(valid, np.sqrt(np.diag(cov_arr)))),
@@ -438,10 +484,33 @@ def _run_portfolio_optimization(
     return True
 
 
+def _apply_build_defaults(bs: dict) -> None:
+    """Una vez por portafolio construido: deja la estrategia, el peso máximo y el resto de controles como en Construir,
+    para que optimizar aquí reproduzca lo construido (y no proponga cambios sin motivo)."""
+    sig = f"{st.session_state.get('portfolio_name', '')}|{bs.get('built_at')}"
+    if st.session_state.get("_bs_applied") == sig:
+        return
+    st.session_state["_bs_applied"] = sig
+    st.session_state.update({
+        "opt_strategy": bs.get("strategy", "SmartCluster"), "opt_maxw": int(round(float(bs.get("max_w", 0.2)) * 100)),
+        "opt_nclusters": int(bs.get("n_clusters", 4)), "opt_maxcluster": int(round(float(bs.get("max_cluster_w", 0.6)) * 100)),
+        "opt_keep_all": False, "opt_limit_n": False,
+    })
+
+
 def _reb_optimizer_panel(hdf: pd.DataFrame, bench: str, rf_rate: float) -> dict | None:
     """Configuración + resultado del optimizador. Devuelve los pesos óptimos o None."""
     import math
     held = hdf["Ticker"].unique().tolist()
+    bs = st.session_state.get("build_settings")
+    if bs and bs.get("opt_currency") == "MXN":
+        _apply_build_defaults(bs)
+        _lims = " · ".join(f"{m} {lo:.1%}–{hi:.1%}" for m, (lo, hi) in
+                           ((m, tuple(v)) for m, v in bs.get("market_limits", {}).items()))
+        st.info(f"🏗️ Este portafolio se construyó en **Construir**: el optimizador trabaja en **pesos**, con **CETES "
+                f"{float(bs['cetes']):.2%}** como tasa libre de riesgo, respeta los límites por mercado ({_lims})"
+                + (" y fija el retorno de los fondos GBM a CETES" if (bs.get('gbm') or {}).get('enabled') else "")
+                + ". Los activos que agregues fuera de ese universo no tienen límite de mercado.")
 
     with st.container(border=True):
         c1, c2 = st.columns(2, gap="large")
@@ -685,12 +754,17 @@ def _render_optimizer_summary(hdf: pd.DataFrame, rf_rate: float) -> None:
 
 def tab_rebalance() -> None:
     hdf = holdings_df()
-    if hdf.empty:
+    # Sin posiciones pero con pesos objetivo (portafolio recién construido): se arma el plan de compra inicial
+    initial_plan = hdf.empty and bool(st.session_state.get("target_weights") or {})
+    if hdf.empty and not initial_plan:
         empty_state("Nada que rebalancear todavía", "Agrega tus posiciones en Portfolio y aquí podrás planear compras y ventas.", "⚖️", "Portfolio → Nueva transacción")
         return
 
     bench   = st.session_state.get("benchmark", "SPY")
     rf_rate = st.session_state.get("rf_rate", 0.04)
+    _bs = st.session_state.get("build_settings")
+    if _bs and _bs.get("opt_currency") == "MXN":
+        rf_rate = float(_bs.get("rf", rf_rate))          # portafolio construido: CETES guardado, no la tasa de la barra lateral
 
     # Tickers enviados desde "Buscar ideas" → abrir el optimizador con ellos
     pend = st.session_state.pop("_pending_opt_extra", None)
@@ -705,8 +779,11 @@ def tab_rebalance() -> None:
         st.session_state["reb_view"]   = _REB_VIEWS[0]
         st.session_state["reb_source"] = _REB_SOURCES[1]
 
-    view = st.radio("Sección", _REB_VIEWS, key="reb_view", horizontal=True,
-                    label_visibility="collapsed")
+    view = "" if initial_plan else st.radio("Sección", _REB_VIEWS, key="reb_view", horizontal=True,
+                                            label_visibility="collapsed")
+    if initial_plan:
+        st.info("Todavía no tienes posiciones: este es tu **plan de compra inicial**. Indica abajo cuánto dinero "
+                "vas a invertir y compra lo que sale en el plan; luego registra las compras (botón ✅ del plan).")
 
     if view == _REB_VIEWS[1]:
         st.caption("Encuentra candidatos y mándalos al optimizador con un clic.")
@@ -725,15 +802,15 @@ def tab_rebalance() -> None:
     held = hdf["Ticker"].tolist()
     prices_held = fetch_live_prices(tuple(sorted(held)))
     cur_w, nav = _current_weights(hdf, prices_held)
-    if nav <= 0:
+    if nav <= 0 and not initial_plan:
         st.error("No se pudieron obtener precios de tus posiciones. Intenta de nuevo en un momento.")
         return
 
     cfg = _reb_settings()
 
     section("1 · ¿A QUÉ PESOS QUIERES LLEGAR?")
-    source = st.radio("Origen de los pesos", _REB_SOURCES, key="reb_source", horizontal=True,
-                      label_visibility="collapsed")
+    source = _REB_SOURCES[0] if initial_plan else st.radio(
+        "Origen de los pesos", _REB_SOURCES, key="reb_source", horizontal=True, label_visibility="collapsed")
     if source == _REB_SOURCES[0]:
         weights = _reb_manual_weights(hdf, cur_w)
     else:
@@ -761,7 +838,10 @@ def tab_rebalance() -> None:
         min_trade_usd=cfg["min_trade"], commission_per_trade=cfg["commission"],
         drift_threshold=cfg["drift"],
     )
-    if cfg["passive"] and cfg["capital"] <= 0:
+    if initial_plan and cfg["capital"] <= 0:
+        st.info("Indica el **dinero nuevo a invertir** (arriba, en USD) para generar el plan de compra inicial.")
+        return
+    if cfg["passive"] and cfg["capital"] <= 0 and not initial_plan:
         st.info("En modo **Solo comprar** necesitas indicar dinero nuevo a invertir "
                 "(arriba) para que haya operaciones.")
     _render_rebalance_result(result, new_capital=cfg["capital"], key_prefix="reb")
@@ -1146,6 +1226,17 @@ def _render_swap_advisor(hdf: pd.DataFrame) -> None:
 # Plan de operaciones (resultado del rebalanceo)
 # ─────────────────────────────────────────────────────────────
 
+def _order_price(t: dict) -> tuple[float, str]:
+    """Precio de una orden en la MONEDA EN QUE SE CAPTURA/OPERA: tickers .MX en pesos (como en el broker y en
+    el log), el resto en dólares. Devuelve (precio, 'MXN' | 'USD'). Los montos del plan siguen en USD."""
+    usd = float(t.get("Precio", 0.0) or 0.0)
+    tk = t.get("Ticker", "")
+    if not is_mxn_ticker(tk):
+        return usd, "USD"
+    lp = fetch_live_prices((tk,)).get(tk, {})
+    return float(lp.get("price_native") or 0.0), "MXN"
+
+
 def _render_rebalance_result(result: dict, new_capital: float = 0.0,
                              key_prefix: str = "reb") -> None:
     if not result.get("ok"):
@@ -1227,7 +1318,8 @@ def _render_rebalance_result(result: dict, new_capital: float = 0.0,
                 f"<td style='padding:9px 10px;text-align:right;color:{clr};font-weight:700;'>"
                 f"{D}{abs(t['Delta USD']):,.2f}</td>"
                 f"<td style='padding:9px 10px;text-align:right;color:{C_TEXT3};'>{abs(t.get('Acciones', 0)):.4f}</td>"
-                f"<td style='padding:9px 10px;text-align:right;color:{C_MUTED};'>{D}{t['Precio']:,.2f}</td>"
+                f"<td style='padding:9px 10px;text-align:right;color:{C_MUTED};'>"
+                f"{('MX' + D) if _order_price(t)[1] == 'MXN' else D}{_order_price(t)[0]:,.2f}</td>"
                 f"<td style='padding:9px 10px;color:{C_TEXT3};white-space:nowrap;'>"
                 f"{wa:.1%} → <b style='color:{C_TEXT};'>{wo:.1%}</b>{bar}</td>"
                 f"<td style='padding:9px 10px;color:{C_MUTED};font-family:{FONT_SANS};"
@@ -1241,7 +1333,7 @@ def _render_rebalance_result(result: dict, new_capital: float = 0.0,
             f"font-size:0.8rem;'><thead><tr style='background:rgba({RGB_TEXT},0.03);'>"
             f"<th style='{th}text-align:left;'>#</th><th style='{th}text-align:left;'>Orden</th>"
             f"<th style='{th}text-align:left;'>Ticker</th><th style='{th}text-align:right;'>Monto USD</th>"
-            f"<th style='{th}text-align:right;'>Títulos</th><th style='{th}text-align:right;'>Precio</th>"
+            f"<th style='{th}text-align:right;'>Títulos</th><th style='{th}text-align:right;'>Precio{' (MX$ si .MX)' if any(is_mxn_ticker(o['Ticker']) for o in orders) else ''}</th>"
             f"<th style='{th}text-align:left;'>Peso: hoy → objetivo</th>"
             f"<th style='{th}text-align:left;'>Motivo</th></tr></thead>"
             f"<tbody>{rows_html}</tbody></table></div>"
@@ -1259,8 +1351,8 @@ def _render_rebalance_result(result: dict, new_capital: float = 0.0,
 
         exec_df = pd.DataFrame([{
             "Ticker": t["Ticker"], "Acción": t["Acción"], "Monto $": round(abs(t["Delta USD"]), 2),
-            "Títulos": round(abs(t.get("Acciones", 0)), 6), "Precio": round(t["Precio"], 4),
-            "Razón": t.get("Razón", ""),
+            "Títulos": round(abs(t.get("Acciones", 0)), 6), "Precio": round(_order_price(t)[0], 4),
+            "Moneda": _order_price(t)[1], "Razón": t.get("Razón", ""),
         } for t in orders])
         a1, a2, _ = st.columns([1.3, 1, 1.2])
         with a2:
@@ -1278,14 +1370,16 @@ def _render_rebalance_result(result: dict, new_capital: float = 0.0,
                     "Tipo":    t["Acción"],
                     "Títulos": round(min(abs(t.get("Acciones", 0)), held.get(t["Ticker"], 0.0))
                                      if t["Acción"] == "SELL" else abs(t.get("Acciones", 0)), 6),
-                    "Precio":  round(float(t["Precio"]), 4),
+                    "Precio":  round(_order_price(t)[0], 4),
                 } for t in orders])
                 reg_edit = st.data_editor(
                     reg_df, hide_index=True, width="stretch", key=f"{key_prefix}_reg_ed",
                     disabled=["Ticker", "Tipo"],
                     column_config={
                         "Títulos": st.column_config.NumberColumn(format="%.6f", min_value=0),
-                        "Precio":  st.column_config.NumberColumn(format="$%.4f", min_value=0),
+                        "Precio":  st.column_config.NumberColumn(
+                            format="%.4f", min_value=0,
+                            help="Tickers .MX en pesos (MXN); los demás en dólares (USD)."),
                     },
                 )
                 reg_date = st.date_input("Fecha de ejecución:", value=_today_mx(),

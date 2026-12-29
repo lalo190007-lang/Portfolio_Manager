@@ -72,12 +72,16 @@ from pmgr.pages.onboarding import (
 from pmgr.pages.performance import (
     tab_performance,
 )
+from pmgr.pages.builder import (
+    tab_builder,
+)
 from pmgr.pages.rebalance import (
     tab_rebalance,
 )
 from pmgr.pages.sidebar import (
     sidebar,
 )
+from pmgr.components import render_fx_notices
 from pmgr.pages.summarybar import (
     render_summary_bar,
 )
@@ -130,10 +134,20 @@ def _main_body() -> None:
         st.markdown(private_css(), unsafe_allow_html=True)
     inject_client_js(private=is_private())      # animación de cifras, barra fija y modo privado (0 px)
 
-    if holdings_df().empty:
-        nav = st.navigation([st.Page(_page_onboarding, title="Inicio", icon="👋",
-                                     url_path="inicio", default=True)],
-                           position="hidden")
+    # Sin posiciones y sin pesos objetivo → bienvenida. Un portafolio recién construido (solo pesos objetivo,
+    # sin transacciones) sí entra a todas las páginas: Rebalanceo arma su plan de compra inicial.
+    if holdings_df().empty and not (st.session_state.get("target_weights") or {}):
+        # Construir también está disponible aquí: es justo para quien aún no tiene nada y quiere armar un portafolio
+        # (en modo privado no: edita datos).
+        first = st.Page(_page_onboarding, title="Inicio", icon="👋", url_path="inicio", default=True)
+        if is_private():
+            nav = st.navigation([first], position="hidden")
+        else:
+            nav = st.navigation({"Empezar": [first, st.Page(tab_builder, title="Construir",
+                                                            icon=":material/construction:", url_path="construir")]},
+                                position="sidebar")
+            if nav.title == "Construir":
+                _render_masthead(nav.title)
         nav.run()
         return
 
@@ -143,6 +157,7 @@ def _main_body() -> None:
             st.Page(fn, title=title, icon=icon, url_path=path, default=(i == 0)))
     nav = st.navigation(sections, position="sidebar")
     render_summary_bar()
+    render_fx_notices()
     _render_masthead(nav.title)
     render_market_bar()
     nav.run()
@@ -170,6 +185,8 @@ def _render_masthead(title: str) -> None:
 
 def _page_onboarding() -> None:
     show_onboarding()
+    st.caption("¿Todavía no tienes posiciones? Abre **Construir** (menú lateral) para armar un portafolio desde cero "
+               "por mercados, con su lista de compra.")
     st.markdown("<br>", unsafe_allow_html=True)
     st.markdown(
         "<div style='font-size:0.62rem;font-weight:700;letter-spacing:2px;"
@@ -187,6 +204,7 @@ APP_PAGES = [
     ("Análisis", "Performance", ":material/trending_up:", tab_performance,     "performance"),
     ("Análisis", "Técnico",     ":material/candlestick_chart:", tab_analytics,       "tecnico"),
     ("Gestión",  "Portfolio",   ":material/work:", tab_editor,          "portfolio"),
+    ("Gestión",  "Construir",   ":material/construction:", tab_builder,       "construir"),
     ("Gestión",  "Rebalanceo",  ":material/balance:", tab_rebalance,       "rebalanceo"),
     ("Gestión",  "Tesis",       ":material/edit_note:", tab_thesis,          "tesis"),
     ("Gestión",  "Alertas",     ":material/notifications:", tab_alerts,          "alertas"),
@@ -209,6 +227,12 @@ _KEEP_WIDGETS = {
     "opt_keep_all": True, "opt_limit_n": False, "opt_stability": "Moderado",
     "reb_min_hold": 30,
     "dash_range": "MAX", "dash_pnl_mode": "$",
+    # Construir (los mercados e inclusiones/exclusiones se inicializan dentro de la página)
+    "bld_profile": "Balanceado", "bld_max_assets": 12, "bld_max_w": 20, "bld_strategy": "SmartCluster",
+    "bld_years": 3, "bld_cetes_auto": True, "bld_cetes_manual": 9.0, "bld_gbm": True, "bld_nclusters": 4,
+    "bld_maxcluster": 60, "bld_cap_ccy": "MXN", "bld_whole": True, "bld_capital_mxn": 0.0,
+    "bld_capital_usd": 0.0, "bld_new_name": "", "bld_add_raw": "",
+    **{f"bld_alloc_{m}": v for m, v in (("USA", 40), ("Mexico", 25), ("Fibras", 15), ("RentaFija", 15), ("Criptos", 5))},
 }
 
 
@@ -225,7 +249,7 @@ def _keep_widget_state() -> None:
 # ─────────────────────────────────────────────────────────────
 import importlib as _importlib
 
-for _name in ['pmgr.ai', 'pmgr.alerts', 'pmgr.components', 'pmgr.config', 'pmgr.data', 'pmgr.engine', 'pmgr.mktcal', 'pmgr.optimizer', 'pmgr.pages.alerts', 'pmgr.pages.analytics', 'pmgr.pages.dashboard', 'pmgr.pages.discover', 'pmgr.pages.editor', 'pmgr.pages.market', 'pmgr.pages.onboarding', 'pmgr.pages.performance', 'pmgr.pages.rebalance', 'pmgr.pages.sidebar', 'pmgr.pages.stock', 'pmgr.pages.thesis', 'pmgr.perfcalc', 'pmgr.storage', 'pmgr.theme']:
+for _name in ['pmgr.ai', 'pmgr.alerts', 'pmgr.components', 'pmgr.config', 'pmgr.data', 'pmgr.engine', 'pmgr.mktcal', 'pmgr.optimizer', 'pmgr.pages.alerts', 'pmgr.pages.analytics', 'pmgr.pages.builder', 'pmgr.pages.dashboard', 'pmgr.pages.discover', 'pmgr.pages.editor', 'pmgr.pages.market', 'pmgr.pages.onboarding', 'pmgr.pages.performance', 'pmgr.pages.rebalance', 'pmgr.pages.sidebar', 'pmgr.pages.stock', 'pmgr.pages.thesis', 'pmgr.perfcalc', 'pmgr.storage', 'pmgr.theme', 'pmgr.universe']:
     for _k, _v in vars(_importlib.import_module(_name)).items():
         if not _k.startswith("__") and _k not in globals():
             globals()[_k] = _v

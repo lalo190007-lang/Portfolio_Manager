@@ -20,10 +20,12 @@ from pmgr.indicators import (
 )
 from pmgr.config import (
     _today_dt,
+    is_mxn_ticker,
 )
 from pmgr.data import (
     UNIVERSE,
     _parse_news,
+    fx_now,
 )
 from pmgr.engine import (
     holdings_df,
@@ -103,8 +105,17 @@ def fetch_deep_analysis(ticker: str) -> dict:
         out["sector"]    = info.get("sector",   "—")
         out["industry"]  = info.get("industry", "—")
         out["currency"]  = info.get("currency", "USD")
-        out["price"]     = float(info.get("currentPrice") or info.get("regularMarketPrice") or 0)
-        prev = float(info.get("regularMarketPreviousClose") or info.get("previousClose") or 0)
+        # Los .MX cotizan en pesos: el precio y los objetivos se muestran en dólares (sin TC, la tarjeta falla
+        # con aviso en vez de mostrar pesos como si fueran dólares)
+        _k = 1.0
+        if is_mxn_ticker(ticker):
+            _fx = fx_now()
+            if not _fx:
+                raise RuntimeError("Sin tipo de cambio USD/MXN para mostrar un ticker .MX en dólares")
+            _k = 1.0 / _fx
+            out["currency"] = "MXN → USD"
+        out["price"]     = float(info.get("currentPrice") or info.get("regularMarketPrice") or 0) * _k
+        prev = float(info.get("regularMarketPreviousClose") or info.get("previousClose") or 0) * _k
         out["change_1d"] = (out["price"] - prev) / prev if prev > 0 else 0.0
 
         # ── Valuación ────────────────────────────────────────
@@ -139,6 +150,10 @@ def fetch_deep_analysis(ticker: str) -> dict:
         out["target_mean"] = _f("targetMeanPrice")
         out["target_high"] = _f("targetHighPrice")
         out["target_low"]  = _f("targetLowPrice")
+        if _k != 1.0:
+            for _tk in ("target_mean", "target_high", "target_low"):
+                if out[_tk] is not None:
+                    out[_tk] = round(out[_tk] * _k, 2)
         if out["target_mean"] and out["price"] > 0:
             out["upside"] = (out["target_mean"] - out["price"]) / out["price"]
 

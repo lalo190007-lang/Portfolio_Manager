@@ -316,12 +316,33 @@ def save_portfolio(name: str, transactions: list[dict], target_weights: dict, be
         "manual_splits":     st.session_state.get("manual_splits", []),
         "manual_profiles":   st.session_state.get("manual_profiles", {}),
         "reb_reminder":      st.session_state.get("reb_reminder"),
+        # Cómo se construyó (moneda de optimización, límites por mercado, regla GBM, CETES): lo respeta Rebalanceo
+        "build_settings":    st.session_state.get("build_settings"),
     }
     # 1. Guardar localmente (siempre)
     with open(_portfolio_path(name), "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2, default=str)
     # 2. Sincronizar al Gist (si está configurado)
     _gist_save_portfolio(name, data)
+
+
+def save_built_portfolio(name: str, target_weights: dict, build_settings: dict, benchmark: str = "SPY") -> bool:
+    """Guarda un portafolio NUEVO nacido en Construir: sin transacciones, solo pesos objetivo y los ajustes con
+    que se construyó. No toca la sesión ni los demás portafolios. False si el modo privado lo impide.
+    (Quien llama decide antes si es seguro sobrescribir un nombre que ya existe.)"""
+    if st.session_state.get("private_mode"):
+        return False
+    data = {
+        "name": name, "updated_at": datetime.now().isoformat(), "benchmark": benchmark,
+        "target_weights": target_weights, "transactions": [],
+        "thesis": {}, "alerts": [], "extra_benchmarks": [], "perf_custom_start": None,
+        "perf_use_custom": False, "watchlist": [], "manual_splits": [], "manual_profiles": {},
+        "reb_reminder": None, "build_settings": build_settings,
+    }
+    with open(_portfolio_path(name), "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2, default=str)
+    _gist_save_portfolio(name, data)
+    return True
 
 
 def load_portfolio(name: str) -> dict | None:
@@ -388,7 +409,7 @@ _GIST_LAST_FILE = "last_portfolio.txt"
 
 _PERSISTED_KEYS = ("transactions", "target_weights", "benchmark", "thesis", "alerts",
                    "extra_benchmarks", "perf_custom_start", "perf_use_custom", "watchlist",
-                   "manual_splits", "manual_profiles", "reb_reminder")
+                   "manual_splits", "manual_profiles", "reb_reminder", "build_settings")
 
 
 def _persisted_state() -> dict:
@@ -426,6 +447,7 @@ def apply_portfolio_data(data: dict, name: str) -> None:
     st.session_state["manual_splits"]    = data.get("manual_splits", [])
     st.session_state["manual_profiles"]  = data.get("manual_profiles", {})
     st.session_state["reb_reminder"]     = data.get("reb_reminder")
+    st.session_state["build_settings"]   = data.get("build_settings")
     # Recién cargado = ya guardado: no re-escribir hasta que cambie algo
     st.session_state["_last_saved_fp"]   = _txns_fingerprint(_persisted_state())
     _remember_last_portfolio(st.session_state["portfolio_name"])

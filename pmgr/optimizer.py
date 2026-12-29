@@ -341,8 +341,10 @@ def _run_optimization(mu: np.ndarray, cov: np.ndarray, returns_df: pd.DataFrame,
                       extra_constraints: list[dict] | None = None,
                       bounds: list[tuple] | None = None,
                       w_ref: np.ndarray | None = None,
-                      stability: float = 0.0) -> np.ndarray:
+                      stability: float = 0.0,
+                      extra_starts: list | None = None) -> np.ndarray:
     """
+    extra_starts: puntos de partida adicionales (ya factibles), p. ej. con límites por grupo.
     w_ref / stability: ancla al portafolio actual. El objetivo se mide relativo a
     su valor con los pesos actuales y se le suma stability × rotación, de modo
     que un cambio solo se propone si la mejora lo justifica (con stability=1,
@@ -391,6 +393,8 @@ def _run_optimization(mu: np.ndarray, cov: np.ndarray, returns_df: pd.DataFrame,
     lo_arr = np.array([b[0] for b in bounds])
     hi_arr = np.array([b[1] for b in bounds])
     starts = [_project_to_bounds(eq_w, lo_arr, hi_arr)]
+    for s_extra in (extra_starts or []):
+        starts.append(np.clip(np.asarray(s_extra, dtype=float), lo_arr, hi_arr))
     obj = base
     if w_ref is not None and float(np.sum(w_ref)) > 0:
         ref = np.asarray(w_ref, dtype=float)
@@ -414,6 +418,48 @@ def _run_optimization(mu: np.ndarray, cov: np.ndarray, returns_df: pd.DataFrame,
     return best
 
 
+def apply_mu_overrides(mu: np.ndarray, tickers: list[str], overrides: dict | None) -> np.ndarray:
+    """Fija el retorno esperado de ciertos activos (p. ej. fondos de deuda GBM ligados a CETES).
+    Se aplica DESPUÉS de cualquier estimación/ajuste (shrinkage y tope), así que lo declarado manda."""
+    if not overrides:
+        return mu
+    out = np.array(mu, dtype=float, copy=True)
+    for i, t in enumerate(tickers):
+        if t in overrides:
+            out[i] = float(overrides[t])
+    return out
+
+
+def _group_constraints(tkrs: list[str], group_limits: dict | None, bds: list[tuple]):
+    """Restricciones de suma por grupo (mercado) → (lista de restricciones, índices por grupo, arranque factible).
+    group_limits = {"groups": {ticker: grupo}, "limits": {grupo: (mín, máx)}}."""
+    if not group_limits:
+        return [], {}, None
+    groups, limits = group_limits.get("groups", {}), group_limits.get("limits", {})
+    idx_by_g: dict = {}
+    for i, t in enumerate(tkrs):
+        g = groups.get(t)
+        if g in limits:
+            idx_by_g.setdefault(g, []).append(i)
+    cons = []
+    start = np.zeros(len(tkrs))
+    for g, idx in idx_by_g.items():
+        mn, mx = limits[g]
+        if mn > 0:
+            cons.append({"type": "ineq", "fun": (lambda w, ix=idx, lo=mn: np.sum(w[ix]) - lo)})
+        if mx < 1:
+            cons.append({"type": "ineq", "fun": (lambda w, ix=idx, hi=mx: hi - np.sum(w[ix]))})
+        mid = 0.5 * (mn + mx)                       # arranque: el objetivo del grupo repartido en partes iguales
+        for i in idx:
+            start[i] = min(mid / len(idx), bds[i][1])
+    ungrouped = [i for i in range(len(tkrs)) if not any(i in v for v in idx_by_g.values())]
+    if ungrouped:
+        left = max(0.0, 1.0 - start.sum())
+        for i in ungrouped:
+            start[i] = left / len(ungrouped)
+    return cons, idx_by_g, start
+
+
 def optimize_to_target_weights(tickers: list[str], returns_df: pd.DataFrame,
                                 rf: float, strategy: str, max_w: float,
                                 n_clusters: int = 4,
@@ -422,9 +468,17 @@ def optimize_to_target_weights(tickers: list[str], returns_df: pd.DataFrame,
                                 min_assets: int = 1,
                                 max_assets: int | None = None,
                                 current_weights: dict | None = None,
-                                stability: float = 0.0) -> dict[str, float]:
+                                stability: float = 0.0,
+                                group_limits: dict | None = None,
+                                mu_overrides: dict | None = None) -> dict[str, float]:
     """
     Corre MPT sobre los tickers dados. Retorna {ticker: weight}.
+
+    group_limits    : (opcional) límites de peso por grupo/mercado:
+                      {"groups": {ticker: grupo}, "limits": {grupo: (mín, máx)}}. Si es imposible
+                      cumplirlos el resultado los viola y quien llama debe comprobarlo.
+    mu_overrides    : (opcional) {ticker: retorno anual fijo}; se aplica después de _robust_mu.
+                      Con ambos en None el comportamiento es el de siempre (Rebalanceo).
 
     locked_tickers  : nunca bajan de su peso actual (o de un mínimo si son nuevos).
     min_assets      : los primeros N tickers conservan un peso mínimo.
@@ -443,7 +497,7 @@ def optimize_to_target_weights(tickers: list[str], returns_df: pd.DataFrame,
     def _single_pass(tkrs: list[str], rets_df: pd.DataFrame, locked: list[str]):
         """Una pasada de optimización → (pesos, etiquetas de cluster, tickers de la pasada)."""
         r   = rets_df[tkrs].dropna(how="all")
-        mu_ = _robust_mu(r, tkrs)
+        mu_ = apply_mu_overrides(_robust_mu(r, tkrs), tkrs, mu_overrides)
         cov_= _robust_cov(r, tkrs)
         vol_= np.sqrt(np.diag(cov_))
         n_  = len(tkrs)
@@ -470,6 +524,8 @@ def optimize_to_target_weights(tickers: list[str], returns_df: pd.DataFrame,
 
         extra_ = []
         clabels_ = None
+        g_cons, g_idx, g_start = _group_constraints(tkrs, group_limits, bds)
+        extra_ += g_cons
         if strategy == "SmartCluster":
             _, clabels_ = _get_cluster_constraints(
                 tkrs, mu_, vol_, r, n_clusters=n_clusters, max_cluster_w=max_cluster_w)
@@ -477,13 +533,19 @@ def optimize_to_target_weights(tickers: list[str], returns_df: pd.DataFrame,
                 idx_k = [i for i, lbl in enumerate(clabels_) if int(lbl) == k]
                 # Si los pisos del grupo ya superan el tope, el tope se relaja a ese mínimo
                 limit = max(max_cluster_w, sum(bds[i][0] for i in idx_k) + 0.01)
+                # Un mercado completo dentro de este grupo de correlación aporta su mínimo obligatorio
+                if g_idx:
+                    forced = sum(group_limits["limits"][g][0] for g, ix in g_idx.items()
+                                 if set(ix) <= set(idx_k))
+                    limit = max(limit, forced + 0.01)
                 extra_.append({"type": "ineq",
                                "fun": (lambda w, idxs=idx_k, lim=limit: lim - np.sum(w[idxs]))})
 
         ref_ = np.array([cur.get(t_, 0.0) for t_ in tkrs]) if cur else None
         w_ = _run_optimization(mu_, cov_, r.fillna(0), rf, strategy, max_w,
                                bounds=bds, extra_constraints=extra_,
-                               w_ref=ref_, stability=stability)
+                               w_ref=ref_, stability=stability,
+                               extra_starts=[g_start] if g_start is not None else None)
         res_ = {t_: float(w_[i_]) for i_, t_ in enumerate(tkrs)}
         for t_all in tickers:
             res_.setdefault(t_all, 0.0)
@@ -512,7 +574,7 @@ def optimize_to_target_weights(tickers: list[str], returns_df: pd.DataFrame,
     # ── Info para visualización / explicación ─────────────────
     st.session_state["opt_dropped_by_limit"] = dropped
     if cluster_labels is not None:
-        mu_full  = _robust_mu(rets, tickers)
+        mu_full  = apply_mu_overrides(_robust_mu(rets, tickers), tickers, mu_overrides)
         vol_full = np.sqrt(np.diag(_robust_cov(rets, tickers)))
         st.session_state["smart_cluster_labels"] = {
             t: int(cluster_labels[i]) for i, t in enumerate(pass_tickers)}
@@ -588,6 +650,53 @@ def get_frontier_points(tickers: list[str], returns_df: pd.DataFrame,
         w = np.clip(w, 0, max_w); w /= w.sum()
         r, v, s = _portfolio_stats(w, mu, cov, rf)
         rows.append({"Retorno": r, "Volatilidad": v, "Sharpe": s})
+    return pd.DataFrame(rows)
+
+
+def get_constrained_frontier(tickers: list[str], returns_df: pd.DataFrame, rf: float, max_w: float,
+                             group_limits: dict | None = None, mu_overrides: dict | None = None,
+                             n_pts: int = 25) -> pd.DataFrame:
+    """Frontera eficiente REAL con las mismas restricciones que el portafolio (tope por activo y límites por
+    mercado): para una malla de retornos objetivo, la mínima volatilidad que los alcanza.
+    Devuelve columnas Retorno, Volatilidad, Sharpe (vacía si no se pudo calcular)."""
+    rets = returns_df[tickers].dropna(how="all")
+    if len(rets) < 30 or len(tickers) < 2:
+        return pd.DataFrame()
+    mu = apply_mu_overrides(_robust_mu(rets, tickers), tickers, mu_overrides)
+    cov = _robust_cov(rets, tickers)
+    n = len(tickers)
+    bds = [(0.0, max(max_w, 1.0 / n + 1e-6))] * n
+    g_cons, _, g_start = _group_constraints(tickers, group_limits, bds)
+    lo_arr, hi_arr = np.zeros(n), np.array([b[1] for b in bds])
+
+    def _solve(target=None):
+        cons = [{"type": "eq", "fun": lambda w: np.sum(w) - 1.0}] + g_cons
+        if target is not None:
+            cons.append({"type": "ineq", "fun": lambda w, t=target: float(np.dot(w, mu)) - t})
+            obj = lambda w: float(w @ cov @ w)
+        else:
+            obj = lambda w: -float(np.dot(w, mu))
+        s0 = g_start if g_start is not None else np.repeat(1.0 / n, n)
+        res = _sp_minimize(obj, np.clip(s0, lo_arr, hi_arr), method="SLSQP", bounds=bds,
+                           constraints=cons, options={"maxiter": 500, "ftol": 1e-10})
+        w = res.x
+        ok = res.success and all(c["fun"](w) >= -1e-6 for c in cons if c["type"] == "ineq") \
+            and abs(np.sum(w) - 1) < 1e-6
+        return w if ok else None
+
+    w_max = _solve(None)                       # el mayor retorno alcanzable con las restricciones
+    if w_max is None:
+        return pd.DataFrame()
+    r_hi = float(np.dot(w_max, mu))
+    w_min = _solve(-1e9)                       # mínima varianza global (con restricciones)
+    r_lo = float(np.dot(w_min, mu)) if w_min is not None else float(np.min(mu))
+    rows = []
+    for tgt in np.linspace(r_lo, r_hi, n_pts):
+        w = _solve(float(tgt))
+        if w is None:
+            continue
+        r, v, sh = _portfolio_stats(w, mu, cov, rf)
+        rows.append({"Retorno": r, "Volatilidad": v, "Sharpe": sh})
     return pd.DataFrame(rows)
 
 

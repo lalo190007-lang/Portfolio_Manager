@@ -73,6 +73,14 @@ def fetch_earnings_calendar(tickers) -> dict:
     return out
 
 
+def _native_price(info: dict) -> tuple[float, str]:
+    """Precio en la moneda en que se capturan alertas y objetivos: .MX en pesos, el resto en dólares.
+    Devuelve (precio, símbolo). Así el umbral y el precio siempre se comparan en la misma moneda."""
+    if info.get("ccy") == "MXN":
+        return float(info.get("price_native", 0) or 0), "MX$"
+    return float(info.get("price", 0) or 0), "$"
+
+
 def check_alerts(holdings: pd.DataFrame, prices: dict,
                  pulse: dict | None = None) -> list[dict]:
     """
@@ -102,18 +110,18 @@ def check_alerts(holdings: pd.DataFrame, prices: dict,
 
     # Tesis: precio objetivo alcanzado / stop loss roto (sin configurar nada extra)
     for t, th in (st.session_state.get("thesis", {}) or {}).items():
-        price = float(prices.get(t, {}).get("price", 0) or 0)
+        price, sym = _native_price(prices.get(t, {}))
         if price <= 0 or t not in tickers:
             continue
         tgt, stop = float(th.get("target_price", 0) or 0), float(th.get("stop_loss", 0) or 0)
         if tgt > 0 and price >= tgt:
             triggered.append({"ticker": t, "type": "thesis_target", "severity": "success",
-                              "message": f"🎯 **{t}** alcanzó tu precio objetivo ${tgt:,.2f} "
-                                         f"(cotiza ${price:,.2f}) — revisa tu tesis"})
+                              "message": f"🎯 **{t}** alcanzó tu precio objetivo {sym}{tgt:,.2f} "
+                                         f"(cotiza {sym}{price:,.2f}) — revisa tu tesis"})
         if stop > 0 and price <= stop:
             triggered.append({"ticker": t, "type": "thesis_stop", "severity": "error",
-                              "message": f"🛑 **{t}** rompió tu stop loss ${stop:,.2f} "
-                                         f"(cotiza ${price:,.2f})"})
+                              "message": f"🛑 **{t}** rompió tu stop loss {sym}{stop:,.2f} "
+                                         f"(cotiza {sym}{price:,.2f})"})
 
     for alert in alerts_config:
         if not alert.get("active", True):
@@ -124,17 +132,18 @@ def check_alerts(holdings: pd.DataFrame, prices: dict,
 
         info  = prices.get(t, {})
         price = float(info.get("price", 0))
+        nprice, sym = _native_price(info)       # umbrales de precio: en la moneda de cotización del ticker
 
-        if atype == "price_above" and price > 0 and price > threshold:
+        if atype == "price_above" and nprice > 0 and nprice > threshold:
             triggered.append({
                 "ticker": t, "type": atype,
-                "message": f"📈 **{t}** superó ${threshold:.2f} → cotiza ${price:.2f}",
+                "message": f"📈 **{t}** superó {sym}{threshold:.2f} → cotiza {sym}{nprice:.2f}",
                 "severity": "success",
             })
-        elif atype == "price_below" and price > 0 and price < threshold:
+        elif atype == "price_below" and nprice > 0 and nprice < threshold:
             triggered.append({
                 "ticker": t, "type": atype,
-                "message": f"📉 **{t}** cayó bajo ${threshold:.2f} → cotiza ${price:.2f}",
+                "message": f"📉 **{t}** cayó bajo {sym}{threshold:.2f} → cotiza {sym}{nprice:.2f}",
                 "severity": "error",
             })
         elif atype == "rsi_overbought" and pulse:

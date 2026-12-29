@@ -17,11 +17,14 @@ from io import StringIO
 
 from pmgr.config import (
     _today_mx,
+    is_mxn_ticker,
 )
 from pmgr.data import (
     fetch_live_prices,
 )
 from pmgr.engine import (
+    adjusted_transactions_df,
+    compute_positions,
     holdings_df,
 )
 from pmgr.mktcal import (
@@ -76,10 +79,22 @@ def tab_thesis() -> None:
   {'✓ Todas documentadas' if covered==len(tickers) else '— documenta las restantes para mejor seguimiento'}
 </div>""", unsafe_allow_html=True)
 
+    # Costo promedio en la moneda en que se captura (pesos para los .MX): solo si hay alguno
+    _native_avg: dict = {}
+    if any(is_mxn_ticker(t) for t in tickers):
+        try:
+            _nh = compute_positions(adjusted_transactions_df(native=True))
+            _native_avg = {r["Ticker"]: float(r["AvgCost"]) for _, r in _nh.iterrows()}
+        except Exception:
+            _native_avg = {}
+
     # ── Una tarjeta por posición ────────────────────────────
     for t in tickers:
         info     = prices.get(t, {})
+        mxn      = is_mxn_ticker(t)
+        sym      = "MX$" if mxn else "$"
         price    = info.get("price", 0.0)
+        price_nat = float(info.get("price_native", 0.0) or 0.0) if mxn else price   # en la moneda del ticker
         prev     = info.get("prev_close", 0.0)
         chg      = (price - prev) / prev if prev > 0 else 0.0
         pos_row  = hdf[hdf["Ticker"] == t]
@@ -95,7 +110,7 @@ def tab_thesis() -> None:
 
         with st.expander(
             f"{'✅' if has_thesis else '📝'} **{t}** — "
-            f"${price:,.2f}  "
+            f"{sym}{price_nat:,.2f}  "
             f"({chg:+.2%} {price_day_label().lower()})  ·  P&L: {pl_pct:+.1%}",
             expanded=not has_thesis,
         ):
@@ -122,13 +137,13 @@ def tab_thesis() -> None:
                 tc1, tc2, tc3 = st.columns(3)
                 with tc1:
                     new_target = st.number_input(
-                        "🎯 Precio objetivo ($):",
+                        f"🎯 Precio objetivo ({'MXN' if mxn else '$'}):",
                         min_value=0.0, value=float(th.get("target_price", 0)),
                         step=1.0, key=f"th_tgt_{t}", format="%.2f",
                     )
                 with tc2:
                     new_stop = st.number_input(
-                        "🛑 Stop loss ($):",
+                        f"🛑 Stop loss ({'MXN' if mxn else '$'}):",
                         min_value=0.0, value=float(th.get("stop_loss", 0)),
                         step=1.0, key=f"th_stop_{t}", format="%.2f",
                     )
@@ -168,11 +183,12 @@ def tab_thesis() -> None:
             with col_meta:
                 # Métricas de la posición
                 if new_target > 0:
-                    upside = (new_target - price) / price if price > 0 else 0
+                    upside = (new_target - price_nat) / price_nat if price_nat > 0 else 0
                     up_c   = C_GREEN if upside > 0 else C_RED
                     kpi_card("Upside a objetivo", f"{upside:+.1%}", accent=up_c)
-                if new_stop > 0 and avg_cost > 0:
-                    risk = (new_stop - avg_cost) / avg_cost
+                avg_nat = _native_avg.get(t, 0.0) if mxn else avg_cost      # stop y costo, misma moneda
+                if new_stop > 0 and avg_nat > 0:
+                    risk = (new_stop - avg_nat) / avg_nat
                     kpi_card("Riesgo (stop)", f"{risk:.1%}", accent=C_RED)
                 kpi_card("P&L actual", f"{pl_pct:+.1%}", accent=clr_pl)
 

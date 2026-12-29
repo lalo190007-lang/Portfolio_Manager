@@ -22,6 +22,7 @@ from pmgr.indicators import (
 from pmgr.config import (
     CASH_TICKER,
     _today_mx,
+    is_mxn_ticker,
 )
 from pmgr.mktcal import (
     _get_market_status,
@@ -61,6 +62,18 @@ def fetch_cetes_rate(token: str) -> tuple[float, str]:
     except Exception:
         pass
     return 0.09, "fallback"
+
+
+def fetch_cetes_checked(token: str) -> tuple[float | None, str]:
+    """CETES 28d REAL de Banxico: (tasa, fecha) o (None, 'fallback') si no hay token / Banxico no respondió.
+    Distingue el dato real del valor de respaldo (que `fetch_cetes_rate` devuelve como 0.09) y no deja ese
+    respaldo guardado en caché una hora: el siguiente intento vuelve a consultar."""
+    rate, src = fetch_cetes_rate(token)
+    if src == "fallback":
+        if token:
+            fetch_cetes_rate.clear()
+        return None, "fallback"
+    return float(rate), src
 
 
 @st.cache_data(ttl=21600, show_spinner=False)
@@ -158,10 +171,36 @@ UNIVERSE: list[str] = get_market_universe()
 # CAPA DE DATOS
 # ─────────────────────────────────────────────────────────────
 
+def fetch_live_prices(tickers) -> dict:
+    """Precios en tiempo real, SIEMPRE EN DÓLARES. Para los .MX además trae `price_native` / `prev_close_native`
+    (en pesos, tal como cotiza el activo), `ccy` y `fx`: sirven para comparar contra alertas y objetivos que
+    se capturan en pesos."""
+    raw = _fetch_live_prices_native(tickers)
+    mx = [t for t in raw if is_mxn_ticker(t)]
+    if not mx:
+        return raw
+    fx = fx_now()
+    out = dict(raw)
+    for t in mx:
+        p = dict(raw[t])
+        nat, nat_prev = float(p.get("price", 0) or 0), float(p.get("prev_close", 0) or 0)
+        p.update(price_native=nat, prev_close_native=nat_prev, ccy="MXN", fx=fx)
+        if not fx:
+            FX_MISSING.add(t)
+            p.update(price=0.0, prev_close=0.0)
+        else:
+            FX_MISSING.discard(t)
+            fp = _fx_before(p.get("asof")) or fx
+            p["price"] = nat / fx
+            p["prev_close"] = nat_prev / fp if nat_prev > 0 else 0.0
+        out[t] = p
+    return out
+
+
 @st.cache_data(ttl=120, show_spinner=False)
-def fetch_live_prices(tickers: list[str]) -> dict:
+def _fetch_live_prices_native(tickers) -> dict:
     """
-    Precios en tiempo real.
+    Precios en tiempo real (en la moneda de cotización de cada ticker).
 
     Descarga 5d de datos diarios y verifica la fecha del último bar:
     - Último bar = HOY  → price=hoy, prev_close=bar anterior (ayer)
@@ -310,6 +349,9 @@ def fetch_live_prices(tickers: list[str]) -> dict:
     return prices
 
 
+fetch_live_prices.clear = _fetch_live_prices_native.clear      # los botones de "Actualizar" siguen funcionando
+
+
 @st.cache_data(ttl=60, show_spinner=False)
 def fetch_pulse_data(tickers: list[str]) -> dict:
     """
@@ -392,6 +434,14 @@ def fetch_pulse_data(tickers: list[str]) -> dict:
                 spark_p  = [round(float(v), 2) for v in s.values]
                 spark_t  = [str(i.strftime("%H:%M")) for i in s.index]
 
+        if is_mxn_ticker(t):                      # apertura y minigráfica salen en pesos: a dólares
+            _fxp = fx_now()
+            if _fxp:
+                day_open = day_open / _fxp
+                spark_p = [round(v / _fxp, 2) for v in spark_p]
+            else:
+                day_open, spark_p, spark_t = 0.0, [], []
+
         # Variaciones
         change_vs_prev = (price - prev_close) / prev_close if prev_close > 0 else 0.0
         change_vs_open = (price - day_open)   / day_open   if day_open   > 0 else 0.0
@@ -472,7 +522,7 @@ def fetch_range_data(tickers: tuple, period: str) -> pd.DataFrame:
             prev = df.index[df.index.year < _today_mx().year]
             if len(prev):
                 df = df[df.index >= prev.max()]        # arranca en el último cierre del año anterior
-        return df
+        return frame_to_usd(df)
     except Exception:
         return pd.DataFrame()
 
@@ -546,6 +596,10 @@ def fetch_events_data(tickers: tuple) -> dict:
                 pass
         except Exception:
             pass
+        if is_mxn_ticker(t):                      # dividendos en pesos → dólares (rendimiento % no cambia)
+            _fxe = fx_now()
+            for _k in ("annual_div", "last_div"):
+                entry[_k] = entry[_k] / _fxe if (_fxe and entry[_k]) else 0.0
         result[t] = entry
     return result
 
@@ -759,9 +813,10 @@ def _fetch_history_cached(tickers: tuple, start: str, end: str) -> pd.DataFrame:
     return df
 
 
-def fetch_history(tickers: list[str], start: str, end: str) -> pd.DataFrame:
+def fetch_history_native(tickers: list[str], start: str, end: str) -> pd.DataFrame:
     """
-    Histórico de precios de cierre (ajustados). Tolera fallos temporales de Yahoo:
+    Histórico de precios de cierre (ajustados) en la MONEDA EN QUE COTIZA cada ticker (los .MX en pesos).
+    Tolera fallos temporales de Yahoo:
     no guarda en caché una descarga vacía, reintenta, y si aun así falla devuelve
     la última descarga buena de esta sesión. El motivo queda en _HIST_STATUS.
     """
@@ -793,6 +848,100 @@ def fetch_history(tickers: list[str], start: str, end: str) -> pd.DataFrame:
         _HIST_FAILS[key] = (time.time(), reason)
         _HIST_STATUS.update(error=reason, stale=good_key in last_good)
         return last_good.get(good_key, pd.DataFrame())
+
+
+# ─────────────────────────────────────────────────────────────
+# MONEDA: los .MX cotizan en pesos; el portafolio se mide en dólares
+# ─────────────────────────────────────────────────────────────
+# `fetch_history` / `fetch_live_prices` / `fetch_range_data` / `fetch_pulse_data` devuelven SIEMPRE dólares: los
+# precios de los tickers .MX se dividen entre el USD/MXN de cada fecha (o el vigente, en precios en vivo). Los
+# demás tickers no se tocan (el mismo objeto, bit a bit). Si no hay tipo de cambio real, el ticker .MX se
+# excluye y se avisa (FX_MISSING): nunca se trata un precio en pesos como si fueran dólares.
+FX_TICKER = "USDMXN=X"
+
+
+FX_MISSING: set = set()          # tickers .MX excluidos por falta de tipo de cambio (los lee la pantalla)
+
+
+def fx_now() -> float | None:
+    """USD/MXN vigente real; el último bueno de esta sesión si Yahoo falla ahora; None si nunca hubo uno.
+    (A diferencia de get_usd_mxn, jamás inventa un valor: una conversión con un TC inventado sería un error silencioso.)"""
+    try:
+        v = _fetch_usd_mxn()
+        st.session_state["_last_fx"] = v
+        return v
+    except Exception:
+        v = st.session_state.get("_last_fx")
+        return float(v) if v else None
+
+
+def fetch_fx_history(start: str, end: str) -> pd.Series:
+    """Serie diaria USD/MXN (cierres, sin huecos hacia adelante). Vacía si Yahoo no responde."""
+    try:
+        df = fetch_history_native([FX_TICKER], start, end)
+        if FX_TICKER in df.columns:
+            s = df[FX_TICKER].dropna()
+            s.index = pd.to_datetime(s.index).tz_localize(None) if getattr(s.index, "tz", None) is not None \
+                else pd.to_datetime(s.index)
+            return s[(s > 5) & (s < 100)]            # un valor imposible es un dato malo, no un tipo de cambio
+    except Exception:
+        pass
+    return pd.Series(dtype=float)
+
+
+def fx_for_index(index) -> pd.Series | None:
+    """USD/MXN vigente en cada fecha de `index` (último dato hasta ese día; el primero si la fecha es anterior
+    al historial). None si no hay tipo de cambio. La serie devuelta usa el mismo índice que `index`."""
+    idx = pd.DatetimeIndex(index)
+    if len(idx) == 0:
+        return None
+    day = idx.tz_localize(None) if idx.tz is not None else idx
+    day = day.normalize()
+    fx = fetch_fx_history((day.min() - pd.Timedelta(days=10)).strftime("%Y-%m-%d"),
+                          day.max().strftime("%Y-%m-%d"))
+    if fx.empty:
+        return None
+    fx = fx[~fx.index.duplicated(keep="last")].sort_index()
+    a = fx.reindex(fx.index.union(day.unique())).ffill().bfill().reindex(day)    # `day` puede repetir fechas
+    a.index = idx
+    return a
+
+
+def frame_to_usd(df: pd.DataFrame) -> pd.DataFrame:
+    """Convierte a USD las columnas .MX de un DataFrame de precios (índice = fechas). Si no hay ninguna columna .MX
+    devuelve el mismo objeto; si no hay tipo de cambio, quita esas columnas y las anota en FX_MISSING."""
+    if df is None or df.empty:
+        return df
+    mx = [c for c in df.columns if is_mxn_ticker(c)]
+    if not mx:
+        return df
+    fx = fx_for_index(df.index)
+    out = df.copy()
+    if fx is None:
+        FX_MISSING.update(mx)
+        return out.drop(columns=mx)
+    FX_MISSING.difference_update(mx)
+    for c in mx:
+        out[c] = out[c] / fx
+    return out
+
+
+def _fx_before(asof, days: int = 20) -> float | None:
+    """Último USD/MXN con fecha anterior a `asof` (para convertir el cierre previo)."""
+    if asof is None:
+        return None
+    try:
+        a = pd.Timestamp(asof).normalize()
+        s = fetch_fx_history((a - pd.Timedelta(days=days)).strftime("%Y-%m-%d"), a.strftime("%Y-%m-%d"))
+        s = s[s.index < a]
+        return float(s.iloc[-1]) if len(s) else None
+    except Exception:
+        return None
+
+
+def fetch_history(tickers: list[str], start: str, end: str) -> pd.DataFrame:
+    """Histórico de cierres ajustados SIEMPRE EN DÓLARES (ver `fetch_history_native` para la moneda de cotización)."""
+    return frame_to_usd(fetch_history_native(tickers, start, end))
 
 
 def clear_history_cache() -> None:
@@ -842,6 +991,32 @@ def _news_age(ts: int) -> str:
 # HELPERS: Fetch rich per-stock data
 # ─────────────────────────────────────────────────────────────
 
+def _hist_to_usd(hist: pd.DataFrame) -> pd.DataFrame:
+    """Historial OHLCV de UN ticker .MX (en pesos) a dólares, con el USD/MXN de cada día."""
+    if hist is None or hist.empty:
+        return hist
+    fx = fx_for_index(hist.index)
+    if fx is None:
+        raise RuntimeError("Sin tipo de cambio USD/MXN: no se puede mostrar un ticker .MX en dólares ahora mismo")
+    out = hist.copy()
+    for c in ("Open", "High", "Low", "Close", "Dividends"):
+        if c in out.columns:
+            out[c] = out[c] / fx
+    return out
+
+
+def _mx_factors(ticker: str, info: dict | None = None) -> tuple[float, float, float | None]:
+    """(factor de precio, factor de estados financieros, USD/MXN) para convertir a dólares un ticker .MX.
+    Para el resto: (1, 1, None). Lanza si hace falta convertir y no hay tipo de cambio (así no se guarda en caché)."""
+    if not is_mxn_ticker(ticker):
+        return 1.0, 1.0, None
+    fx = fx_now()
+    if not fx:
+        raise RuntimeError("Sin tipo de cambio USD/MXN: no se puede mostrar un ticker .MX en dólares ahora mismo")
+    fin = (info or {}).get("financialCurrency") or "MXN"
+    return 1.0 / fx, (1.0 / fx if fin == "MXN" else 1.0), fx
+
+
 @st.cache_data(ttl=1800, show_spinner=False)
 def fetch_stock_full(ticker: str) -> dict:
     """
@@ -855,22 +1030,26 @@ def fetch_stock_full(ticker: str) -> dict:
         info = tk.info or {}
 
         # ── Identidad ────────────────────────────────────────
+        kx, kf, fxv = _mx_factors(ticker, info)    # .MX: pesos → dólares (1.0 para el resto)
+        if fxv:
+            out["ccy"], out["fx"] = "MXN", fxv
+        _sc = lambda v, k: (v * k if isinstance(v, (int, float)) else v)
         out["name"]      = info.get("longName") or ticker
         out["sector"]    = info.get("sector",    "—")
         out["industry"]  = info.get("industry",  "—")
         out["country"]   = info.get("country",   "—")
-        out["mktcap"]    = info.get("marketCap")
+        out["mktcap"]    = _sc(info.get("marketCap"), kx)
         out["employees"] = info.get("fullTimeEmployees")
         out["description"] = info.get("longBusinessSummary", "")
 
         # ── Precio ───────────────────────────────────────────
-        out["price"]      = float(info.get("currentPrice") or info.get("regularMarketPrice") or 0)
-        out["prev_close"] = float(info.get("regularMarketPreviousClose") or info.get("previousClose") or 0)
-        out["open"]       = float(info.get("regularMarketOpen") or info.get("open") or 0)
-        out["day_high"]   = float(info.get("dayHigh") or info.get("regularMarketDayHigh") or 0)
-        out["day_low"]    = float(info.get("dayLow")  or info.get("regularMarketDayLow")  or 0)
-        out["wk52_high"]  = float(info.get("fiftyTwoWeekHigh") or 0)
-        out["wk52_low"]   = float(info.get("fiftyTwoWeekLow")  or 0)
+        out["price"]      = float(info.get("currentPrice") or info.get("regularMarketPrice") or 0) * kx
+        out["prev_close"] = float(info.get("regularMarketPreviousClose") or info.get("previousClose") or 0) * kx
+        out["open"]       = float(info.get("regularMarketOpen") or info.get("open") or 0) * kx
+        out["day_high"]   = float(info.get("dayHigh") or info.get("regularMarketDayHigh") or 0) * kx
+        out["day_low"]    = float(info.get("dayLow")  or info.get("regularMarketDayLow")  or 0) * kx
+        out["wk52_high"]  = float(info.get("fiftyTwoWeekHigh") or 0) * kx
+        out["wk52_low"]   = float(info.get("fiftyTwoWeekLow")  or 0) * kx
 
         # Si Yahoo devolvió info vacío (tasa limitada, error temporal), forzar re-intento
         if out["price"] == 0 and info.get("quoteType") in ("EQUITY", "ETF", None, ""):
@@ -903,13 +1082,13 @@ def fetch_stock_full(ticker: str) -> dict:
         _dy, _ = _dividend_info(info)
         out["dividend_yield"] = round(_dy, 4) if _dy > 0 else None
         out["payout_ratio"]   = _f("payoutRatio")
-        out["ebitda"]         = info.get("ebitda")
-        out["revenue"]        = info.get("totalRevenue")
-        out["fcf"]            = info.get("freeCashflow")
-        out["cash"]           = info.get("totalCash")
-        out["total_debt"]     = info.get("totalDebt")
-        out["eps_trailing"]   = _f("trailingEps")
-        out["eps_forward"]    = _f("forwardEps")
+        out["ebitda"]         = _sc(info.get("ebitda"), kf)
+        out["revenue"]        = _sc(info.get("totalRevenue"), kf)
+        out["fcf"]            = _sc(info.get("freeCashflow"), kf)
+        out["cash"]           = _sc(info.get("totalCash"), kf)
+        out["total_debt"]     = _sc(info.get("totalDebt"), kf)
+        out["eps_trailing"]   = _sc(_f("trailingEps"), kf)
+        out["eps_forward"]    = _sc(_f("forwardEps"), kf)
         out["next_earn_date"] = None
         out["ex_div_date"]    = None
 
@@ -934,9 +1113,9 @@ def fetch_stock_full(ticker: str) -> dict:
         # ── Analistas ────────────────────────────────────────
         out["analyst_key"]  = info.get("recommendationKey", "—")
         out["n_analysts"]   = int(info.get("numberOfAnalystOpinions") or 0)
-        out["target_mean"]  = _f("targetMeanPrice")
-        out["target_high"]  = _f("targetHighPrice")
-        out["target_low"]   = _f("targetLowPrice")
+        out["target_mean"]  = _sc(_f("targetMeanPrice"), kx)
+        out["target_high"]  = _sc(_f("targetHighPrice"), kx)
+        out["target_low"]   = _sc(_f("targetLowPrice"), kx)
         out["upside"]       = (out["target_mean"] - out["price"]) / out["price"] \
                               if out["target_mean"] and out["price"] > 0 else None
         out["buy"]  = 0
@@ -963,6 +1142,8 @@ def fetch_stock_full(ticker: str) -> dict:
 
         # ── Historial 1 año + indicadores técnicos ────────────
         hist = tk.history(period="1y", auto_adjust=True)
+        if fxv:
+            hist = _hist_to_usd(hist)
         out["hist"] = hist
         out["hist_ok"] = not hist.empty
         _add_technicals(out, hist)
@@ -1069,6 +1250,9 @@ def fetch_stock_basic(ticker: str) -> dict:
     hist = tk.history(period="1y", auto_adjust=True)
     if hist.empty:
         raise RuntimeError(f"Yahoo Finance no devolvió historial para {ticker}")
+    _, _, fxv = _mx_factors(ticker)
+    if fxv:
+        hist = _hist_to_usd(hist)
     out = {"ticker": ticker, "name": ticker, "degraded": True,
            **{k: "—" for k in _STOCK_TEXT_FIELDS},
            **{k: None for k in _STOCK_NUM_FIELDS},
@@ -1089,6 +1273,8 @@ def fetch_stock_basic(ticker: str) -> dict:
     except Exception:
         pass
     out["hist"], out["hist_ok"] = hist, True
+    if fxv:
+        out["ccy"], out["fx"] = "MXN", fxv
     _add_technicals(out, hist)
     out["ok"] = True
     return out

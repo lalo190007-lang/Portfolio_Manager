@@ -59,3 +59,23 @@ CASH_TICKER = "CASH"
 def _txns_fingerprint(obj) -> str:
     import hashlib
     return hashlib.md5(json.dumps(obj, sort_keys=True, default=str).encode()).hexdigest()
+
+
+# ─────────────────────────────────────────────────────────────
+# MONEDA DE COTIZACIÓN
+# ─────────────────────────────────────────────────────────────
+# El portafolio se mide en USD. Los tickers de la BMV (sufijo .MX, incluidos los fondos GBM) cotizan en
+# MXN: la capa de datos los convierte a USD con el tipo de cambio de cada fecha, y todo lo que se
+# captura a mano para ellos (precio de compra/venta, dividendos, alertas de precio, objetivo y stop
+# de la tesis) se escribe en MXN, que es la moneda en que cotiza el activo.
+MXN_SUFFIX = ".MX"
+
+
+def is_mxn_ticker(ticker) -> bool:
+    """True si el ticker cotiza en pesos (sufijo .MX)."""
+    return str(ticker or "").strip().upper().endswith(MXN_SUFFIX)
+
+
+def quote_ccy(ticker) -> str:
+    """Moneda en que cotiza (y en que se captura a mano) un ticker: 'MXN' o 'USD'."""
+    return "MXN" if is_mxn_ticker(ticker) else "USD"

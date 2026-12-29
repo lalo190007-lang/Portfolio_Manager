@@ -22,6 +22,7 @@ from pmgr.alerts import (
 )
 from pmgr.config import (
     _today_mx,
+    is_mxn_ticker,
 )
 from pmgr.data import (
     UNIVERSE,
@@ -106,9 +107,11 @@ def tab_alerts() -> None:
         al_threshold = 0.0
         if al_type in ("price_above", "price_below"):
             info    = fetch_live_prices([al_ticker]).get(al_ticker, {})
-            current = info.get("price", 0)
+            _mx = is_mxn_ticker(al_ticker)
+            current = (info.get("price_native", 0) if _mx else info.get("price", 0)) or 0   # .MX: en pesos
             al_threshold = st.number_input(
-                f"Precio umbral ($) — actual: ${current:.2f}",
+                (f"Precio umbral (MXN) — actual: MX${current:.2f}" if _mx
+                 else f"Precio umbral ($) — actual: ${current:.2f}"),
                 min_value=0.0, value=float(f"{current:.2f}"),
                 step=1.0, key="al_thresh",
             )
@@ -148,7 +151,7 @@ def tab_alerts() -> None:
                     f"color:{C_TEXT if active else C_MUTED};padding:4px 0;'>"
                     f"{'✅' if active else '⏸️'} <b>{al['ticker']}</b> — "
                     f"{al['label']}"
-                    f"{(' @ $'+str(al['threshold'])) if al['type'] in ('price_above','price_below') else ''}"
+                    f"{((' @ ' + ('MX$' if is_mxn_ticker(al['ticker']) else '$') + str(al['threshold'])) if al['type'] in ('price_above','price_below') else '')}"
                     f"</div>",
                     unsafe_allow_html=True,
                 )

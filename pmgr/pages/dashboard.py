@@ -27,6 +27,7 @@ from pmgr.components import (
 )
 from pmgr.config import (
     _today_dt,
+    is_mxn_ticker,
 )
 from pmgr.data import (
     fetch_events_data,
@@ -976,12 +977,13 @@ def tab_dashboard() -> None:
             clr, bg_rgb, icon, sign = _act_style.get(_tp, _act_style["BUY"])
             _sh, _px = float(r["Shares"]), float(r["Price"])
             is_cash = _tp in _CASH_TYPES
+            _cs     = "MX$" if (is_mxn_ticker(r["Ticker"]) and _tp != "DEPOSIT" and _tp != "WITHDRAW") else "$"   # .MX: en pesos, como se capturó
             monto   = _txn_amount(_sh, _px) if is_cash else _sh * _px
             tipo    = TXN_LABELS.get(_tp, _tp)
             notes_s = f" · {r['Notes']}" if str(r.get("Notes","")).strip() else ""
             _detail = (tipo if is_cash else
-                       f"{tipo} · {_sh:.4f} @ ${_px:.2f}" if _tp != "ADJUSTMENT" else
-                       f"{tipo} · {_sh:.4f} títulos · costo ${_px:.2f}")
+                       f"{tipo} · {_sh:.4f} @ {_cs}{_px:.2f}" if _tp != "ADJUSTMENT" else
+                       f"{tipo} · {_sh:.4f} títulos · costo {_cs}{_px:.2f}")
             if _tp == "ADJUSTMENT":
                 monto = _sh * _px
             rows_html += f"""
@@ -1001,7 +1003,7 @@ def tab_dashboard() -> None:
   </div>
   <div style="text-align:right;flex-shrink:0;">
     <div style="font-family:{FONT_MONO};font-weight:700;color:{clr};
-                font-size:0.88rem;">{sign}${monto:,.2f}</div>
+                font-size:0.88rem;">{sign}{_cs}{monto:,.2f}</div>
     <div style="font-size:0.7rem;color:{C_LINE};">{r["Date"].date()}</div>
   </div>
 </div>"""
