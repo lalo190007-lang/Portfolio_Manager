@@ -42,6 +42,7 @@ def calculate_rebalance(
     min_trade_usd: float = 5.0,
     commission_per_trade: float = 0.0,
     drift_threshold: float = 0.0,   # no operar si |drift| < este valor (ej. 0.02 = 2%)
+    fee_fn=None,                    # opcional: fee_fn(ticker, monto_usd) → comisión en USD (reemplaza la comisión fija)
 ) -> dict:
     """
     Calcula el rebalanceo. Retorna trades con razón por operación y detección de swaps.
@@ -158,8 +159,19 @@ def calculate_rebalance(
     # superar el capital nuevo → repartirlo proporcional a lo que falta en cada activo.
     if mode == "passive":
         buy_need = sum(t["Delta USD"] for t in trades if t["Acción"] == "BUY")
-        if buy_need > new_capital + 0.01:
-            scale = new_capital / buy_need if buy_need > 0 else 0.0
+
+        def _cost(sc: float) -> float:
+            return sum(t["Delta USD"] * sc + (fee_fn(t["Ticker"], t["Delta USD"] * sc) if fee_fn else 0.0)
+                       for t in trades if t["Acción"] == "BUY")
+        if buy_need > 0 and _cost(1.0) > new_capital + 0.01:
+            if fee_fn:                       # con comisiones: la mayor escala cuyo costo (compras + comisiones) cabe en el capital
+                lo_s, hi_s = 0.0, 1.0
+                for _ in range(40):
+                    mid = (lo_s + hi_s) / 2
+                    lo_s, hi_s = (mid, hi_s) if _cost(mid) <= new_capital else (lo_s, mid)
+                scale = lo_s
+            else:
+                scale = new_capital / buy_need if buy_need > 0 else 0.0
             for t in trades:
                 if t["Acción"] != "BUY":
                     continue
@@ -174,6 +186,30 @@ def calculate_rebalance(
                     t["Acciones"]  = 0.0
                 else:
                     t["Razón"] += f" · {scale:.0%} de lo necesario (capital limitado)"
+
+    # Con comisiones guardadas (modo «comprar y vender»): el efectivo necesario = compras + comisiones − ventas no puede pasar
+    # del dinero nuevo. Si pasa, se achican las compras por igual hasta que quepa (las ventas no cambian).
+    if fee_fn and mode != "passive":
+        def _need(sc: float) -> float:
+            buys_ = sum(t["Delta USD"] * sc + fee_fn(t["Ticker"], t["Delta USD"] * sc) for t in trades if t["Acción"] == "BUY")
+            sells_ = sum(-t["Delta USD"] - fee_fn(t["Ticker"], -t["Delta USD"]) for t in trades if t["Acción"] == "SELL")
+            return buys_ - sells_
+        if any(t["Acción"] == "BUY" for t in trades) and _need(1.0) > new_capital + 0.01:
+            lo_s, hi_s = 0.0, 1.0
+            for _ in range(40):
+                mid = (lo_s + hi_s) / 2
+                lo_s, hi_s = (mid, hi_s) if _need(mid) <= new_capital else (lo_s, mid)
+            for t in trades:
+                if t["Acción"] != "BUY":
+                    continue
+                full = t["Delta USD"]
+                t["Delta USD"] = full * lo_s
+                t["Acciones"] = t["Delta USD"] / t["Precio"] if t["Precio"] > 0 else 0.0
+                if t["Delta USD"] < min_trade_usd:
+                    t["Acción"], t["Delta USD"], t["Acciones"] = "HOLD", 0.0, 0.0
+                    t["Razón"] = f"Sin capital suficiente tras comisiones · requería ${full:,.0f}"
+                else:
+                    t["Razón"] += f" · {lo_s:.1%} de lo necesario (comisiones incluidas en el capital)"
 
     # Ordenar: ventas → compras → holds (dentro de cada grupo, mayor monto primero)
     _order = {"SELL": 0, "BUY": 1, "HOLD": 2}
@@ -208,7 +244,9 @@ def calculate_rebalance(
     result["buys_total"]             = buys_tot
     result["sells_total"]            = sells_tot
     result["turnover"]               = sells_tot / nav if nav > 0 else 0.0
-    result["estimated_commissions"]  = n_trades * commission_per_trade
+    result["estimated_commissions"]  = (
+        sum(fee_fn(t["Ticker"], abs(t["Delta USD"])) for t in trades if t["Acción"] != "HOLD")
+        if fee_fn else n_trades * commission_per_trade)
     result["n_trades"]               = n_trades
     result["ok"] = True
     return result
@@ -460,6 +498,41 @@ def _group_constraints(tkrs: list[str], group_limits: dict | None, bds: list[tup
     return cons, idx_by_g, start
 
 
+def _extra_limit_parts(tkrs: list[str], extra: dict | None, bds: list[tuple], cov: np.ndarray):
+    """Ajustes opcionales de Construir → (cotas modificadas, restricciones).
+    extra = {"min_w": peso mínimo por activo, "fixed": {ticker: peso fijo}, "groups": [{"groups","limits"}, …]
+    (p. ej. tope por sector), "linear": [{"coef": {ticker: c}, "min": x, "max": y}, …] (beta, dividendo),
+    "max_vol": volatilidad anual máxima del portafolio}. Con extra=None no cambia nada (Rebalanceo)."""
+    if not extra:
+        return bds, []
+    bds = list(bds)
+    fixed = extra.get("fixed") or {}
+    min_w = float(extra.get("min_w") or 0.0)
+    for i, t in enumerate(tkrs):
+        lo, hi = bds[i]
+        if t in fixed:
+            bds[i] = (float(fixed[t]), float(fixed[t]))
+            continue
+        if min_w > 0:
+            lo = max(lo, min_w)
+            hi = max(hi, lo)
+        bds[i] = (lo, hi)
+    cons: list[dict] = []
+    for gl in extra.get("groups") or []:
+        c, _, _ = _group_constraints(tkrs, gl, bds)
+        cons += c
+    for lin in extra.get("linear") or []:
+        a = np.array([float(lin["coef"].get(t, 0.0)) for t in tkrs])
+        if lin.get("min") is not None:
+            cons.append({"type": "ineq", "fun": (lambda w, a=a, lo=float(lin["min"]): float(a @ w) - lo)})
+        if lin.get("max") is not None:
+            cons.append({"type": "ineq", "fun": (lambda w, a=a, hi=float(lin["max"]): hi - float(a @ w))})
+    mv = extra.get("max_vol")
+    if mv:
+        cons.append({"type": "ineq", "fun": (lambda w, m2=float(mv) ** 2: m2 - float(w @ cov @ w))})
+    return bds, cons
+
+
 def optimize_to_target_weights(tickers: list[str], returns_df: pd.DataFrame,
                                 rf: float, strategy: str, max_w: float,
                                 n_clusters: int = 4,
@@ -470,13 +543,16 @@ def optimize_to_target_weights(tickers: list[str], returns_df: pd.DataFrame,
                                 current_weights: dict | None = None,
                                 stability: float = 0.0,
                                 group_limits: dict | None = None,
-                                mu_overrides: dict | None = None) -> dict[str, float]:
+                                mu_overrides: dict | None = None,
+                                extra_limits: dict | None = None) -> dict[str, float]:
     """
     Corre MPT sobre los tickers dados. Retorna {ticker: weight}.
 
     group_limits    : (opcional) límites de peso por grupo/mercado:
                       {"groups": {ticker: grupo}, "limits": {grupo: (mín, máx)}}. Si es imposible
                       cumplirlos el resultado los viola y quien llama debe comprobarlo.
+    extra_limits    : (opcional, ver `_extra_limit_parts`) peso mínimo, activos fijos, tope por sector, beta/dividendo
+                      (lineales) y volatilidad máxima. Si no se pueden cumplir el resultado los viola.
     mu_overrides    : (opcional) {ticker: retorno anual fijo}; se aplica después de _robust_mu.
                       Con ambos en None el comportamiento es el de siempre (Rebalanceo).
 
@@ -522,7 +598,8 @@ def optimize_to_target_weights(tickers: list[str], returns_df: pd.DataFrame,
             sc_ = 0.95 / tlo
             bds = [(lo * sc_, max(hi, lo * sc_)) for lo, hi in bds]
 
-        extra_ = []
+        bds, x_cons = _extra_limit_parts(tkrs, extra_limits, bds, cov_)
+        extra_ = list(x_cons)
         clabels_ = None
         g_cons, g_idx, g_start = _group_constraints(tkrs, group_limits, bds)
         extra_ += g_cons
@@ -557,7 +634,7 @@ def optimize_to_target_weights(tickers: list[str], returns_df: pd.DataFrame,
 
     # ── PASADA 2 (si max_assets está activo) ─────────────────
     if max_assets is not None:
-        locked_set = set(locked_tickers)
+        locked_set = set(locked_tickers) | set((extra_limits or {}).get("fixed") or {})
         non_zero   = [t for t in tickers if result.get(t, 0) > 0.005]
         if len(non_zero) > max_assets:
             kept = [t for t in tickers if t in locked_set]
@@ -655,7 +732,7 @@ def get_frontier_points(tickers: list[str], returns_df: pd.DataFrame,
 
 def get_constrained_frontier(tickers: list[str], returns_df: pd.DataFrame, rf: float, max_w: float,
                              group_limits: dict | None = None, mu_overrides: dict | None = None,
-                             n_pts: int = 25) -> pd.DataFrame:
+                             n_pts: int = 25, extra_limits: dict | None = None) -> pd.DataFrame:
     """Frontera eficiente REAL con las mismas restricciones que el portafolio (tope por activo y límites por
     mercado): para una malla de retornos objetivo, la mínima volatilidad que los alcanza.
     Devuelve columnas Retorno, Volatilidad, Sharpe (vacía si no se pudo calcular)."""
@@ -666,8 +743,10 @@ def get_constrained_frontier(tickers: list[str], returns_df: pd.DataFrame, rf: f
     cov = _robust_cov(rets, tickers)
     n = len(tickers)
     bds = [(0.0, max(max_w, 1.0 / n + 1e-6))] * n
+    bds, x_cons = _extra_limit_parts(tickers, extra_limits, bds, cov)
     g_cons, _, g_start = _group_constraints(tickers, group_limits, bds)
-    lo_arr, hi_arr = np.zeros(n), np.array([b[1] for b in bds])
+    g_cons = g_cons + x_cons
+    lo_arr, hi_arr = np.array([b[0] for b in bds]), np.array([b[1] for b in bds])
 
     def _solve(target=None):
         cons = [{"type": "eq", "fun": lambda w: np.sum(w) - 1.0}] + g_cons

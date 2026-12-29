@@ -14,6 +14,7 @@ import math
 import numpy as np
 import pandas as pd
 
+from pmgr import fees as fees_mod
 from pmgr.config import TRADING_DAYS, is_mxn_ticker, quote_ccy
 
 # ─────────────────────────────────────────────────────────────
@@ -341,6 +342,25 @@ def mxn_price_frame(tickers: list[str], start: str, end: str) -> tuple[pd.DataFr
     return to_mxn(native, fx), fx
 
 
+def mxn_price_frame_batched(tickers: list[str], start: str, end: str, progress=None
+                            ) -> tuple[pd.DataFrame, pd.Series, dict[str, str]]:
+    """Como `mxn_price_frame` pero para universos grandes: descarga por lotes con caché y avance, y sigue si algunos
+    fallan. Devuelve (precios en MXN, serie USD/MXN, {ticker_fallido: motivo})."""
+    from pmgr.catalog import batch_history
+    from pmgr.data import fetch_fx_history
+    fx = fetch_fx_history(start, end)
+    if fx.empty:
+        raise RuntimeError("No se pudo obtener el tipo de cambio USD/MXN de Yahoo: no se puede comparar "
+                           "activos en pesos. Intenta de nuevo en unos minutos.")
+    native, failed = batch_history(list(tickers), start, end, progress=progress)
+    if native is None or native.empty:
+        return pd.DataFrame(), fx, failed
+    native = native.copy()
+    native.index = pd.to_datetime(native.index).tz_localize(None) if getattr(native.index, "tz", None) is not None \
+        else pd.to_datetime(native.index)
+    return to_mxn(native, fx), fx, failed
+
+
 def returns_from_prices(prices_mxn: pd.DataFrame, tickers: list[str]) -> pd.DataFrame:
     """Retornos diarios (sin relleno hacia atrás: un activo nuevo no inventa historial)."""
     return prices_mxn[tickers].ffill(limit=5).pct_change(fill_method=None).dropna(how="all")
@@ -351,10 +371,17 @@ def returns_from_prices(prices_mxn: pd.DataFrame, tickers: list[str]) -> pd.Data
 # ─────────────────────────────────────────────────────────────
 
 def buy_list(weights: dict[str, float], prices: dict, capital_usd: float, fx: float,
-             mkt: dict[str, str], whole_shares: bool = False, min_weight: float = 0.0005) -> pd.DataFrame:
+             mkt: dict[str, str], whole_shares: bool = False, min_weight: float = 0.0005,
+             fees: dict | None = None) -> pd.DataFrame:
     """Lista de compra. `prices` = salida de fetch_live_prices: para .MX se usa `price_native` (pesos) y para el
     resto `price` (dólares). Cada fila va en la moneda en que se compra el activo; además trae el monto en USD y
-    en MXN. Columnas: Ticker, Mercado, Peso, Moneda, Precio, Títulos, Monto, Monto USD, Monto MXN."""
+    en MXN. Columnas: Ticker, Mercado, Peso, Moneda, Precio, Títulos, Monto, Monto USD, Monto MXN.
+
+    Con `fees` (ver `pmgr.fees`): el presupuesto de cada activo incluye su comisión, así que monto + comisión nunca
+    pasa de lo que le toca y el total nunca pasa del capital. Agrega: Comisión (en su moneda), Comisión %, Total
+    orden, Total USD, Total MXN, Comisión USD, Comisión MXN y Aviso. Sin `fees` (o todo en cero) sale igual que antes."""
+    use_fees = fees is not None and fees_mod.active(fees)
+    fz = fees_mod.normalize(fees) if use_fees else None
     rows = []
     for t, w in sorted(weights.items(), key=lambda kv: -kv[1]):
         if w < min_weight:
@@ -369,12 +396,30 @@ def buy_list(weights: dict[str, float], prices: dict, capital_usd: float, fx: fl
                          "Moneda": ccy, "Precio": np.nan, "Títulos": np.nan, "Monto": np.nan,
                          "Monto USD": np.nan, "Monto MXN": np.nan})
             continue
-        sh = math.floor(target_native / px + 1e-9) if whole_shares else round(target_native / px, 6)
+        sched = fees_mod.schedule_for(t, fz) if use_fees else None
+        budget = fees_mod.max_amount_for_budget(target_native, sched) if use_fees else target_native
+        sh = math.floor(budget / px + 1e-9) if whole_shares else (fees_mod.floor_to(budget / px, 6) if use_fees else round(budget / px, 6))
         amt = sh * px
         usd = amt / fx if ccy == "MXN" else amt
         mxn = amt if ccy == "MXN" else amt * fx
-        rows.append({"Ticker": t, "Mercado": MARKET_LABELS.get(mkt.get(t, ""), mkt.get(t, "")), "Peso": w,
-                     "Moneda": ccy, "Precio": px, "Títulos": sh, "Monto": amt, "Monto USD": usd, "Monto MXN": mxn})
+        row = {"Ticker": t, "Mercado": MARKET_LABELS.get(mkt.get(t, ""), mkt.get(t, "")), "Peso": w,
+               "Moneda": ccy, "Precio": px, "Títulos": sh, "Monto": amt, "Monto USD": usd, "Monto MXN": mxn}
+        if use_fees:
+            fee = fees_mod.fee_for_amount(amt, sched)
+            tot = amt + fee
+            fusd = fee / fx if ccy == "MXN" else fee
+            fmxn = fee if ccy == "MXN" else fee * fx
+            pct = fee / amt if amt > 0 else 0.0
+            aviso = ""
+            if sh <= 0:
+                aviso = "No alcanza para 1 título con su parte del capital."
+            elif pct * 100 >= fz["warn_pct"]:
+                aviso = (f"Comisión de {pct:.1%} de la orden: es una orden pequeña; conviene juntarla con otra compra, "
+                         "subir el capital o dejar este activo fuera.")
+            row.update({"Comisión": fee, "Comisión %": pct, "Total orden": tot,
+                        "Total USD": tot / fx if ccy == "MXN" else tot, "Total MXN": tot if ccy == "MXN" else tot * fx,
+                        "Comisión USD": fusd, "Comisión MXN": fmxn, "Aviso": aviso})
+        rows.append(row)
     return pd.DataFrame(rows)
 
 
@@ -384,7 +429,8 @@ def buy_list(weights: dict[str, float], prices: dict, capital_usd: float, fx: fl
 
 def make_build_settings(*, profile: str, alloc_pct: dict, mkt: dict[str, str], strategy: str, max_w: float,
                         max_assets: int, years: int, n_clusters: int, max_cluster_w: float, cetes: float,
-                        cetes_source: str, gbm_enabled: bool, gbm_rule: dict, built_at: str) -> dict:
+                        cetes_source: str, gbm_enabled: bool, gbm_rule: dict, built_at: str,
+                        bench: str | None = None, extra: dict | None = None, fees: dict | None = None) -> dict:
     """Ajustes con que se construyó un portafolio. Se guardan en su JSON para que Rebalanceo optimice igual:
     en pesos (`opt_currency`), con CETES como tasa libre de riesgo, los mismos límites por mercado y la regla GBM."""
     limits = market_limits(alloc_pct)
@@ -396,6 +442,8 @@ def make_build_settings(*, profile: str, alloc_pct: dict, mkt: dict[str, str], s
         "cetes": float(cetes), "cetes_source": cetes_source, "rf": float(cetes),
         "gbm": {"enabled": bool(gbm_enabled), "rule": {t: [k, float(v)] for t, (k, v) in gbm_rule.items()}},
         "built_at": built_at,
+        # Ajustes de la segunda ronda (opcionales: un portafolio guardado antes no los tiene y se comporta igual)
+        **({"bench": bench} if bench else {}), **({"extra": extra} if extra else {}), **({"fees": fees} if fees else {}),
     }
 
 

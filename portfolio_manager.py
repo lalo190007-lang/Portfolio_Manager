@@ -231,7 +231,12 @@ _KEEP_WIDGETS = {
     "bld_profile": "Balanceado", "bld_max_assets": 12, "bld_max_w": 20, "bld_strategy": "SmartCluster",
     "bld_years": 3, "bld_cetes_auto": True, "bld_cetes_manual": 9.0, "bld_gbm": True, "bld_nclusters": 4,
     "bld_maxcluster": 60, "bld_cap_ccy": "MXN", "bld_whole": True, "bld_capital_mxn": 0.0,
-    "bld_capital_usd": 0.0, "bld_new_name": "", "bld_add_raw": "",
+    "bld_capital_usd": 0.0, "bld_new_name": "", "bld_search": "", "bld_lists": ["base"], "bld_f_sector": [],
+    "bld_f_ind": [], "bld_f_cap": [], "bld_bench": "SPY", "bld_bench_custom": "", "bld_min_w": 0.0,
+    "bld_max_sector": 100, "bld_max_vol": 0.0, "bld_max_beta": 0.0, "bld_min_dy": 0.0, "bld_fixed": [], "bld_fixed_w": {}, "bld_mc_sc": "Neutral", "bld_mc_manual": 8.0,
+    "bld_mc_init": 100000.0, "bld_mc_monthly": 0.0, "bld_mc_goal": 0.0, "bld_oos_years": 1,
+    "bld_fee_usa_pct": 0.0, "bld_fee_usa_min": 0.0, "bld_fee_usa_fixed": 0.0, "bld_fee_usa_iva": 0.0,
+    "bld_fee_mex_pct": 0.25, "bld_fee_mex_min": 0.0, "bld_fee_mex_fixed": 0.0, "bld_fee_mex_iva": 16.0, "bld_fee_warn": 1.0, "bld_f_types": [], "bld_f_dy": 0.0, "bld_f_liq": "Cualquiera", "bld_excl": [],
     **{f"bld_alloc_{m}": v for m, v in (("USA", 40), ("Mexico", 25), ("Fibras", 15), ("RentaFija", 15), ("Criptos", 5))},
 }
 
@@ -249,7 +254,7 @@ def _keep_widget_state() -> None:
 # ─────────────────────────────────────────────────────────────
 import importlib as _importlib
 
-for _name in ['pmgr.ai', 'pmgr.alerts', 'pmgr.components', 'pmgr.config', 'pmgr.data', 'pmgr.engine', 'pmgr.mktcal', 'pmgr.optimizer', 'pmgr.pages.alerts', 'pmgr.pages.analytics', 'pmgr.pages.builder', 'pmgr.pages.dashboard', 'pmgr.pages.discover', 'pmgr.pages.editor', 'pmgr.pages.market', 'pmgr.pages.onboarding', 'pmgr.pages.performance', 'pmgr.pages.rebalance', 'pmgr.pages.sidebar', 'pmgr.pages.stock', 'pmgr.pages.thesis', 'pmgr.perfcalc', 'pmgr.storage', 'pmgr.theme', 'pmgr.universe']:
+for _name in ['pmgr.ai', 'pmgr.alerts', 'pmgr.buildcore', 'pmgr.buildlab', 'pmgr.catalog', 'pmgr.components', 'pmgr.config', 'pmgr.data', 'pmgr.engine', 'pmgr.fees', 'pmgr.mktcal', 'pmgr.optimizer', 'pmgr.pages.alerts', 'pmgr.pages.analytics', 'pmgr.pages.builder', 'pmgr.pages.builder_analysis', 'pmgr.pages.dashboard', 'pmgr.pages.discover', 'pmgr.pages.editor', 'pmgr.pages.market', 'pmgr.pages.onboarding', 'pmgr.pages.performance', 'pmgr.pages.rebalance', 'pmgr.pages.sidebar', 'pmgr.pages.stock', 'pmgr.pages.thesis', 'pmgr.perfcalc', 'pmgr.storage', 'pmgr.theme', 'pmgr.universe']:
     for _k, _v in vars(_importlib.import_module(_name)).items():
         if not _k.startswith("__") and _k not in globals():
             globals()[_k] = _v

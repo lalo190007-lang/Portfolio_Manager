@@ -24,7 +24,11 @@ from pmgr.config import (
     _today_mx,
     _txns_fingerprint,
     is_mxn_ticker,
+    quote_ccy,
 )
+from pmgr import fees as fees_mod
+from pmgr.buildcore import extra_from_settings
+from pmgr.buildlab import extra_violations
 from pmgr.data import (
     UNIVERSE,
     fetch_history,
@@ -167,6 +171,11 @@ def _reb_settings() -> dict:
                     help="Ej: 3 → una posición solo se toca si está a más de 3 puntos "
                          "porcentuales de su objetivo. Evita operaciones pequeñas.",
                 )
+        _bsf = st.session_state.get("build_settings") or {}
+        if _bsf.get("fees") and fees_mod.active(_bsf["fees"]):
+            st.caption("💳 Este portafolio guarda sus comisiones de Construir (% + IVA, mínimo y cargo fijo por mercado): se usan "
+                       "para estimar el costo y para que las compras con dinero nuevo no pasen del capital. "
+                       "«Comisión por operación» de arriba no aplica. Al vender se supone la misma comisión que al comprar.")
         if st.session_state.get("build_settings") and cap > 0:
             fx = fx_now()
             if fx:
@@ -174,6 +183,25 @@ def _reb_settings() -> dict:
                            f"de cambio de hoy, {fx:,.4f}). Los activos .MX se compran en pesos; los demás, en dólares.")
     return {"capital": float(cap), "passive": mode == _REB_MODES[1],
             "commission": float(comm), "min_trade": float(min_t), "drift": drift / 100.0}
+
+
+def _saved_fee_fn():
+    """Comisiones guardadas con un portafolio construido (% + IVA, mínimo, fijo; EE. UU. y México) → función
+    fee(ticker, monto_usd) en USD, o None si no hay. Así el costo estimado y el tope del capital cuentan lo mismo que en Construir."""
+    bs = st.session_state.get("build_settings")
+    if not bs or not bs.get("fees") or not fees_mod.active(bs["fees"]):
+        return None
+    fx = fx_now()
+    if not fx:
+        return None
+    fz = fees_mod.normalize(bs["fees"])
+
+    def fee(ticker: str, usd: float) -> float:
+        sched = fees_mod.schedule_for(ticker, fz)
+        if quote_ccy(ticker) == "MXN":
+            return fees_mod.fee_for_amount(usd * fx, sched) / fx
+        return fees_mod.fee_for_amount(usd, sched)
+    return fee
 
 
 def _min_hold_control(held: list) -> tuple[int, dict]:
@@ -377,8 +405,27 @@ def _run_portfolio_optimization(
     def _rets(cols: list[str]) -> pd.DataFrame:
         return returns_from_prices(hist, cols) if use_bs else hist[cols].pct_change().dropna(how="all")
 
+    bench_ret: dict = {}
+
+    def _bench_r():
+        """Retornos del benchmark guardado (solo hace falta si hay un tope de beta)."""
+        if "r" not in bench_ret:
+            bench_ret["r"] = None
+            bn = bs.get("bench") or "SPY"
+            try:
+                bpx, _fx2 = mxn_price_frame([bn], start_h.strftime("%Y-%m-%d"), (end_h + timedelta(days=1)).strftime("%Y-%m-%d"))
+                if bn in bpx.columns:
+                    bench_ret["r"] = returns_from_prices(bpx, [bn])[bn]
+            except RuntimeError:
+                pass
+        return bench_ret["r"]
+
     def _extras(tk: list[str]) -> tuple:
-        return (group_limits_from_settings(bs, tk), mu_overrides_from_settings(bs, tk)) if use_bs else (None, None)
+        if not use_bs:
+            return (None, None, None)
+        ex = bs.get("extra") or {}
+        xl = extra_from_settings(bs, tk, _rets(tk), _bench_r() if ex.get("max_beta", 0) > 0 else None)
+        return (group_limits_from_settings(bs, tk), mu_overrides_from_settings(bs, tk), xl)
 
     valid = [t for t in universe if not hist.empty and t in hist.columns
              and hist[t].notna().sum() > 30]
@@ -428,11 +475,11 @@ def _run_portfolio_optimization(
     extra_in = [t for t in extra if t in valid]
     if max_new is not None and max_new < len(extra_in):
         with st.spinner("Eligiendo los mejores candidatos nuevos…"):
-            _gl, _ov = _extras(valid)
+            _gl, _ov, _xl = _extras(valid)
             pre = optimize_to_target_weights(
                 valid, ret_df, rf_rate, strategy, max_w, n_clusters=n_clusters,
                 max_cluster_w=max_cluster_w, locked_tickers=locked, min_assets=2, max_assets=None,
-                current_weights=cur_w, stability=stability, group_limits=_gl, mu_overrides=_ov)
+                current_weights=cur_w, stability=stability, group_limits=_gl, mu_overrides=_ov, extra_limits=_xl)
         ranked = sorted(extra_in, key=lambda t: -pre.get(t, 0))
         drop = set(ranked[max_new:])
         if drop:
@@ -441,13 +488,13 @@ def _run_portfolio_optimization(
             notes.append(f"Por el límite de activos nuevos se dejaron fuera: "
                          f"**{', '.join(sorted(drop))}**.")
 
-    gl, ov = _extras(valid)
+    gl, ov, xl = _extras(valid)
     with st.spinner(f"Optimizando {len(valid)} activos…"):
         w = optimize_to_target_weights(
             valid, ret_df, rf_rate, strategy, max_w, n_clusters=n_clusters,
             max_cluster_w=max_cluster_w, locked_tickers=locked,
             min_assets=min(min_assets, len(valid)), max_assets=max_assets,
-            current_weights=cur_w, stability=stability, group_limits=gl, mu_overrides=ov)
+            current_weights=cur_w, stability=stability, group_limits=gl, mu_overrides=ov, extra_limits=xl)
     if use_bs and gl:
         bad = limit_violations(w, bs.get("markets", {}), {m: tuple(v) for m, v in bs["market_limits"].items()})
         if bad:
@@ -456,6 +503,11 @@ def _run_portfolio_optimization(
 
     mu_arr  = apply_mu_overrides(_robust_mu(ret_df, valid), valid, ov)
     cov_arr = _robust_cov(ret_df, valid)
+    if xl:
+        bad_x = extra_violations(w, xl, cov_arr, valid)
+        if bad_x:
+            notes.append("⚠️ No se cumplen los ajustes con que se construyó el portafolio (límite de posiciones, protegidos o "
+                         "peso máximo): " + "; ".join(bad_x) + ".")
     w_arr   = np.array([w.get(t, 0) for t in valid])
     st.session_state.update({
         "opt_weights_generated": w,
@@ -466,7 +518,7 @@ def _run_portfolio_optimization(
         "opt_cov":               cov_arr,
         "opt_stats":             _portfolio_stats(w_arr, mu_arr, cov_arr, rf_rate),
         "opt_frontier":          (get_constrained_frontier(valid, ret_df, rf_rate, max_w, group_limits=gl,
-                                                           mu_overrides=ov)
+                                                           mu_overrides=ov, extra_limits=xl)
                                   if use_bs else get_frontier_points(valid, ret_df, rf_rate, max_w)),
         "opt_valid_t":           valid,
         "opt_mu":                dict(zip(valid, mu_arr)),
@@ -528,7 +580,7 @@ def _reb_optimizer_panel(hdf: pd.DataFrame, bench: str, rf_rate: float) -> dict 
         universe = held + extra
         n = len(universe)
         with c2:
-            lo_w = min(100, max(5, math.ceil(100 / max(n, 1)) + 1))
+            lo_w = min(99, max(5, math.ceil(100 / max(n, 1)) + 1))      # con 1 activo el mínimo igualaba al máximo y el slider fallaba
             _clamp_state("opt_maxw", lo_w, 100, 25)
             max_w = st.slider("Peso máximo por activo (%)", min_value=lo_w, max_value=100,
                               key="opt_maxw") / 100
@@ -836,7 +888,7 @@ def tab_rebalance() -> None:
         holdings=hdf, target_weights=weights, prices=prices,
         new_capital=cfg["capital"], mode="passive" if cfg["passive"] else "active",
         min_trade_usd=cfg["min_trade"], commission_per_trade=cfg["commission"],
-        drift_threshold=cfg["drift"],
+        drift_threshold=cfg["drift"], fee_fn=_saved_fee_fn(),
     )
     if initial_plan and cfg["capital"] <= 0:
         st.info("Indica el **dinero nuevo a invertir** (arriba, en USD) para generar el plan de compra inicial.")
