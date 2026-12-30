@@ -5,14 +5,18 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+from pmgr import pnl as P
 from pmgr.config import _today_mx
-from pmgr.data import fetch_history
+from pmgr.data import fetch_close_unadjusted, fetch_history
+from pmgr.engine import build_portfolio_equity_from_transactions
 from pmgr.insights import (
     attribution,
     opportunity_cost,
 )
+from pmgr.privacy import is_private
 from pmgr.theme import (
     C_BLUE,
+    C_CYAN,
     C_DIM,
     C_GOLD,
     C_GREEN,
@@ -139,38 +143,151 @@ def render_attribution(txns: pd.DataFrame, tickers: list, bench: str, first_txn_
         st.caption(f"⚠️ Sin precios para **{', '.join(miss)}**: no aparecen en esta sección.")
 
 
-def render_opportunity_cost(txns: pd.DataFrame, tickers: list, bench: str, first_txn_date, px_all=None) -> None:
-    """¿Cuánto costó (o ahorró) cada decisión frente a no hacer nada o a indexar?"""
-    if txns.empty or first_txn_date is None:
+def _fmt(v, kind: str, private: bool) -> str:
+    """kind: usd | mxn (montos, se ocultan en modo privado) · pct | pts (%, no revelan montos)."""
+    if v is None:
+        return "—"
+    if kind in ("usd", "mxn"):
+        return "•••" if private else f"{v:,.0f} {kind.upper()}"
+    if kind == "pct":
+        return f"{v:+.2%}"
+    return f"{v * 100:+.2f} pts"
+
+
+def _twin_table(cmp: dict, bench: str, private: bool) -> str:
+    """Tabla markdown: mi portafolio · gemelo · diferencia (valor, P&L y % en USD y MXN; XIRR USD y MXN)."""
+    m, t, d = cmp["mine"], cmp["twin"], cmp["diff"]
+
+    def cell(side, key, kind):
+        return _fmt(side.get(key) if side else None, kind, private)
+
+    def signed(v, kind):
+        if v is None:
+            return "—"
+        if kind in ("usd", "mxn"):
+            return "•••" if private else f"{v:+,.0f} {kind.upper()}"
+        return _fmt(v, kind, private)
+
+    rows = [("Valor hoy (USD)", "value", "usd"), ("P&L (USD)", "pnl", "usd"), ("P&L % (USD)", "pct", "pct"),
+            ("Valor hoy (MXN)", "value_mxn", "mxn"), ("P&L (MXN)", "pnl_mxn", "mxn"), ("P&L % (MXN)", "pct_mxn", "pct")]
+    out = [f"| | Mi portafolio | Gemelo en {bench} | Diferencia |", "|---|---:|---:|---:|"]
+    for label, key, kind in rows:
+        dv = d.get(key) if d else None
+        out.append(f"| {label} | {cell(m, key, kind)} | {cell(t, key, kind)} | "
+                   f"{signed(dv, 'pts' if kind == 'pct' else kind)} |")
+    for label, key in (("XIRR USD", "xirr_usd"), ("XIRR MXN", "xirr_mxn")):
+        for sub, nm in (("annual", "anual"), ("period", "del periodo")):
+            def g(side):
+                x = side.get(key) if side else None
+                return f"{x[sub]:+.2%}" if x else "—"
+            dx = d.get(key) if d else None
+            out.append(f"| {label} {nm} | {g(m)} | {g(t)} | "
+                       f"{('—' if not dx else f'{dx[sub] * 100:+.2f} pts')} |")
+    return "\n".join(out)
+
+
+def _twin_chart(res: dict, twin: dict, nav: pd.Series, bench: str) -> go.Figure | None:
+    """Tres líneas: aportado neto, mi portafolio (posiciones + efectivo) y el gemelo. El último punto de cada una
+    se fija a las cifras de la tabla (mismo valor y mismo aportado)."""
+    ser = twin.get("series")
+    if ser is None or ser.empty:
+        return None
+    mine = P.my_value_path(res, nav, ser.index)
+    net, tw = ser["net"].copy(), ser["twin"].copy()
+    mine.iloc[-1], net.iloc[-1], tw.iloc[-1] = res["value"], res["net_usd"], twin["bench_value"]
+    fig = go.Figure()
+    for name, y, clr, dash in (("Aportado neto", net, C_DIM, "dot"), ("Mi portafolio", mine, C_GOLD, "solid"),
+                               (f"Gemelo en {bench}", tw, C_CYAN, "solid")):
+        fig.add_trace(go.Scatter(x=y.index, y=y.values, name=name, line=dict(color=clr, width=2, dash=dash),
+                                 hovertemplate=name + ": $%{y:,.2f}<extra></extra>"))
+    lay = dict(PLOTLY_LAYOUT)
+    lay.update({"height": 330, "margin": dict(t=30, b=30, l=50, r=20),
+                "legend": dict(orientation="h", y=1.08, x=0, bgcolor=f"rgba({RGB_BLACK},0)")})
+    fig.update_layout(**lay)
+    fig.update_yaxes(tickprefix="$")
+    return fig
+
+
+def render_opportunity_cost(txns: pd.DataFrame, tickers: list, bench: str, first_txn_date, px_all=None, *,
+                            pnl: dict | None = None) -> None:
+    """¿Cuánto costó (o ahorró) cada decisión frente a no hacer nada o a indexar?
+    El «gemelo» recibe los mismos DEPÓSITOS y RETIROS que `pmgr/pnl.py` (reales o estimados): no compras ni ventas.
+    `pnl` = el resultado de `engine.portfolio_pnl` (el mismo de TU DINERO y del Dashboard)."""
+    if txns.empty or first_txn_date is None or pnl is None:
         return
     section("COSTO DE OPORTUNIDAD")
+    private = is_private()
+    start = min([first_txn_date] + ([pnl["first_date"]] if pnl.get("first_date") else []))
     if px_all is None:
-        px_all = fetch_history(tickers + [bench], str(first_txn_date), str(_today_mx()))
+        px_all = fetch_history(tickers + [bench], str(start), str(_today_mx()))
     tw = {k: v for k, v in (st.session_state.get("target_weights") or {}).items() if v > 0}
-    oc = opportunity_cost(txns, px_all, bench, tw or None)
+    bpx = px_all[bench] if bench in px_all.columns else None
+    price_only = fetch_close_unadjusted(bench, str(start), str(_today_mx())) if bpx is not None else None
+    oc = opportunity_cost(txns, px_all, bench, tw or None, contribs=pnl["contribs"], my_value=pnl["value"],
+                          price_only=price_only if price_only is not None and not price_only.empty else None)
     tb, tt = oc["twin_bench"], oc["twin_target"]
     st.caption(
-        f"Compara tu dinero con **el mismo dinero** (mismas aportaciones y retiros, mismas fechas) en {bench}"
-        + (" y en tus pesos objetivo" if tw else "") + ", y revisa cada venta y cada compra por separado.")
+        f"Compara tu dinero con **el mismo dinero** en {bench}"
+        + (" y en tus pesos objetivo" if tw else "")
+        + ": cada **depósito** compra el índice al cierre de ese día (o el siguiente día hábil) y cada **retiro** "
+          "vende; tus compras, ventas y rebalanceos no cuentan como aportaciones (son lo que tú hiciste con el "
+          "dinero). Tu valor = posiciones + efectivo, igual que en el Dashboard. Abajo, cada venta y cada compra por separado.")
+    if pnl["estimated"]:
+        st.info(f"Hay {pnl['n_estimated']} depósito(s) **estimados** (el log no cubre todas tus compras): el "
+                "gemelo y sus cifras dependen de esa estimación. Corrígelos en Tu dinero → Aportaciones.")
+    cmp = P.compare_twin(pnl, tb)
     if tb is None:
-        st.warning(f"Sin precios de {bench}: no se puede calcular el portafolio gemelo.")
+        st.warning(f"Sin precios de {bench}: no se puede calcular el portafolio gemelo (—).")
     else:
+        if cmp["twin_reason"]:
+            st.warning("Gemelo sin medir (—): " + cmp["twin_reason"])
+        if cmp["mine_reason"]:
+            st.warning("Tu portafolio sin medir (—): " + (P.mask_amounts(cmp["mine_reason"]) if private else cmp["mine_reason"]))
         cols = st.columns(3 if tt else 2)
         a = tb["alpha"]
+        hid = "•••"
         with cols[0]:
-            kpi_card("Tu portafolio hoy", f"${tb['actual_value']:,.2f}", f"neto invertido ${tb['net']:,.2f}",
-                     accent=C_GOLD)
+            kpi_card("Tu portafolio hoy", hid if private else f"${pnl['value']:,.2f}",
+                     hid if private else f"aportado neto ${tb['net']:,.2f}", accent=C_GOLD)
         with cols[1]:
-            kpi_card(f"Con ese dinero en {bench}", f"${tb['bench_value']:,.2f}",
-                     f"tú vas {_money(a)} {'arriba' if a >= 0 else 'abajo'}", accent=_clr(a))
+            kpi_card(f"Con ese dinero en {bench}", hid if private or cmp["twin"] is None else f"${tb['bench_value']:,.2f}",
+                     hid if private else (f"tú vas {_money(a)} {'arriba' if a >= 0 else 'abajo'}" if cmp["twin"] else "—"),
+                     accent=_clr(a) if cmp["twin"] else "")
         if tt:
             at = tt["alpha"]
             with cols[2]:
-                kpi_card("Con tus pesos objetivo", f"${tt['target_value']:,.2f}",
-                         f"tú vas {_money(at)} {'arriba' if at >= 0 else 'abajo'}", accent=_clr(at))
+                kpi_card("Con tus pesos objetivo", hid if private or tt["negative"] else f"${tt['target_value']:,.2f}",
+                         hid if private else (f"tú vas {_money(at)} {'arriba' if at >= 0 else 'abajo'}" if not tt["negative"]
+                                              else "— (sale en negativo)"),
+                         accent=_clr(at) if not tt["negative"] else "")
             if tt["coverage"] < 0.9:
                 st.caption(f"ℹ️ Parte de tus pesos objetivo no tenía precio en las fechas tempranas "
                            f"(cobertura {tt['coverage']:.0%}); se repartió entre los demás.")
+        st.markdown(_twin_table(cmp, bench, private))
+        if pnl.get("mxn_reason") and not private:
+            st.caption("MXN: " + pnl["mxn_reason"])
+        if private:
+            st.caption("🕶 Modo privado: se ocultan los montos; los porcentajes y la XIRR se mantienen.")
+        dv = tb.get("dividends_value")
+        if dv is not None:
+            share = dv / tb["bench_pnl"] if tb["bench_pnl"] > 0 else None
+            st.info(
+                f"**Dividendos:** el gemelo usa precios ajustados, así que **incluye los dividendos reinvertidos de {bench}**"
+                + ("" if private else f" (≈ {dv:,.2f} USD" + (f", {share:.0%} de su ganancia" if share is not None else "") + ")")
+                + (f"; ahí cuentan {share:.0%} de su ganancia" if private and share is not None else "")
+                + ". " + ("Tu log no tiene dividendos registrados, así que **tu portafolio no los incluye**: "
+                          "tu resultado frente al índice sale por debajo del real (vayas arriba o abajo, "
+                          "con tus dividendos la comparación te favorecería más)." if pnl["dividends"] <= 0 else
+                          "Tu log sí registra dividendos; revisa que estén todos."))
+        else:
+            st.info("**Dividendos:** el gemelo usa precios ajustados (incluye dividendos reinvertidos de "
+                    f"{bench}); no se pudo obtener el precio sin ajustar para separarlos. "
+                    + ("Tu log no tiene dividendos registrados." if pnl["dividends"] <= 0 else ""))
+        if not private and cmp["twin"] is not None and tb.get("series") is not None:
+            nav_ser = build_portfolio_equity_from_transactions(txns, px_all)
+            fig = _twin_chart(pnl, tb, nav_ser, bench)
+            if fig is not None:
+                show_chart(fig, width="stretch", config=PLOTLY_CONFIG)
     sells, buys = oc["sells"], oc["buys"]
     t_sells, t_buys = st.tabs(["Mis ventas", "Mis compras"])
     with t_sells:

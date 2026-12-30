@@ -485,3 +485,134 @@ def test_modo_privado_no_muestra_montos(monkeypatch):
         assert monto not in txt, monto
     assert "+22.70%" in txt and "modo privado" in txt.lower()          # el % y la XIRR sí se ven
     assert P.mask_amounts("faltan 1,234.56 USD y −500 MXN") == "faltan ••• y •••"
+
+
+# ─────────────────────────────────────────────────────────────
+# Portafolio GEMELO: cada depósito compra el índice, cada retiro lo vende (insights.benchmark_replica)
+# ─────────────────────────────────────────────────────────────
+from pmgr import insights as I
+
+
+def _bench(prices: dict) -> pd.Series:
+    return pd.Series(list(prices.values()), index=pd.to_datetime(list(prices.keys())), dtype=float)
+
+
+# depósito 1,000 con el índice en 100 → 10 unidades · depósito 500 en 125 → 4 · retiro 300 en 150 → −2
+# unidades 12 · el índice termina en 160 → gemelo 1,920 · aportado neto 1,200 · P&L 720 → 60 %
+PRICES = _bench({"2026-01-02": 100.0, "2026-02-02": 125.0, "2026-03-02": 150.0, "2026-04-01": 160.0})
+FLOWS = [("2026-01-02", 1000.0), ("2026-02-02", 500.0), ("2026-03-02", -300.0)]
+TWIN_TX = [("2026-01-02", "CASH", "DEPOSIT", 0, 1000.0), ("2026-02-02", "CASH", "DEPOSIT", 0, 500.0),
+           ("2026-03-02", "CASH", "WITHDRAW", 0, 300.0)]
+
+
+def test_gemelo_ejemplo_del_plan():
+    t = I.benchmark_replica([(pd.Timestamp(d), a) for d, a in FLOWS], PRICES, end_value=0.0)
+    assert t["units"] == pytest.approx(12.0)
+    assert t["bench_value"] == pytest.approx(1920.0)
+    assert t["net"] == pytest.approx(1200.0)
+    assert t["bench_pnl"] == pytest.approx(720.0)
+    assert t["bench_pnl"] / t["net"] == pytest.approx(0.60)
+    assert not t["negative"]
+
+
+def test_gemelo_usa_los_mismos_depositos_que_pnl_y_la_tabla_cuadra():
+    res = P.compute_pnl(T(TWIN_TX), 0.0, as_of=date(2026, 4, 1))      # 0 posiciones, efectivo 1,200
+    assert res["net_usd"] == pytest.approx(1200.0) and res["value"] == pytest.approx(1200.0)
+    px = pd.DataFrame({"SPY": PRICES})
+    oc = I.opportunity_cost(T(TWIN_TX), px, "SPY", None, contribs=res["contribs"], my_value=res["value"])
+    tw = oc["twin_bench"]
+    assert tw["bench_value"] == pytest.approx(1920.0)
+    cmp = P.compare_twin(res, tw)
+    assert cmp["twin"]["value"] == pytest.approx(1920.0)
+    assert cmp["twin"]["pnl"] == pytest.approx(720.0) and cmp["twin"]["pct"] == pytest.approx(0.60)
+    assert cmp["mine"]["pnl"] == pytest.approx(0.0)                    # sin compras: tu efectivo vale lo aportado
+    assert cmp["diff"]["value"] == pytest.approx(1200.0 - 1920.0)
+    assert cmp["diff"]["pct"] == pytest.approx(-0.60)
+
+
+def test_gemelo_ignora_compras_ventas_y_rebalanceos():
+    base = TWIN_TX + [("2026-01-05", "AAA", "BUY", 5, 100.0)]
+    reb = base + [("2026-02-10", "AAA", "SELL", 2, 130.0), ("2026-02-10", "BBB", "BUY", 3, 80.0),
+                  ("2026-03-10", "BBB", "SELL", 1, 90.0)]
+    px = pd.DataFrame({"SPY": PRICES})
+    out = []
+    for rows in (base, reb):
+        df = T(rows)
+        res = P.compute_pnl(df, 500.0, as_of=date(2026, 4, 1))
+        out.append(I.opportunity_cost(df, px, "SPY", None, contribs=res["contribs"], my_value=res["value"])["twin_bench"])
+    assert out[0]["bench_value"] == pytest.approx(out[1]["bench_value"]) == pytest.approx(1920.0)
+
+
+def test_gemelo_con_depositos_estimados():
+    # no hay depósitos: la compra de 500 a 100 es un depósito ESTIMADO de 500 ese día → 5 unidades · hoy 160 → 800
+    df = T([("2026-01-02", "AAA", "BUY", 5, 100.0)])
+    res = P.compute_pnl(df, 600.0, as_of=date(2026, 4, 1))
+    assert res["estimated"] and res["net_usd"] == pytest.approx(500.0)
+    tw = I.opportunity_cost(df, pd.DataFrame({"SPY": PRICES}), "SPY", None, contribs=res["contribs"],
+                            my_value=res["value"])["twin_bench"]
+    assert tw["bench_value"] == pytest.approx(800.0) and tw["net"] == pytest.approx(500.0)
+
+
+def test_gemelo_compra_el_siguiente_dia_habil():
+    # sábado 2026-01-03 → el primer cierre en o después es el lunes 2026-01-05 (110): 1,100 / 110 = 10 unidades
+    px = _bench({"2026-01-02": 100.0, "2026-01-05": 110.0, "2026-01-06": 121.0})
+    t = I.benchmark_replica([(pd.Timestamp("2026-01-03"), 1100.0)], px, 0.0)
+    assert t["units"] == pytest.approx(10.0) and t["bench_value"] == pytest.approx(1210.0)
+
+
+def test_gemelo_en_negativo_no_se_muestra():
+    # depósito 100 con el índice en 100 (1 unidad) y retiro de 500 con el índice en 125 (−4): vende de más
+    px = _bench({"2026-01-02": 100.0, "2026-02-02": 125.0, "2026-04-01": 160.0})
+    t = I.benchmark_replica([(pd.Timestamp("2026-01-02"), 100.0), (pd.Timestamp("2026-02-02"), -500.0)], px, 0.0)
+    assert t["negative"] and t["bench_value"] < 0
+    rows = [("2026-01-02", "CASH", "DEPOSIT", 0, 100.0), ("2026-01-05", "AAA", "BUY", 1, 50.0),
+            ("2026-02-02", "CASH", "WITHDRAW", 0, 500.0)]
+    res = P.compute_pnl(T(rows), 0.0, as_of=date(2026, 4, 1))
+    c = P.compare_twin(res, t)
+    assert c["twin"] is None and "negativo" in c["twin_reason"]
+
+
+def test_gemelo_sin_precios_y_sin_depositos():
+    res = P.compute_pnl(T(TWIN_TX), 0.0, as_of=date(2026, 4, 1))
+    assert P.compare_twin(res, None)["twin"] is None and P.compare_twin(res, None)["twin_reason"]
+    adj = P.compute_pnl(T([("2026-01-02", "AAA", "ADJUSTMENT", 3, 10.0)]), 30.0, as_of=date(2026, 4, 1))
+    c = P.compare_twin(adj, None)
+    assert c["mine"] is None and c["twin"] is None and c["mine_reason"]
+
+
+def test_gemelo_dividendos_separados():
+    # precios sin ajustar por dividendos: 110, 130, 150 y hoy 155 (los ajustados son 100, 125, 150 y 160)
+    # unidades sin ajustar = 1000/110 + 500/130 − 300/150 · valor = unidades · 155 · dividendos = 1,920 − ese valor
+    adj = PRICES
+    raw = _bench({"2026-01-02": 110.0, "2026-02-02": 130.0, "2026-03-02": 150.0, "2026-04-01": 155.0})
+    t = I.benchmark_replica([(pd.Timestamp(d), a) for d, a in FLOWS], adj, 0.0, price_only=raw)
+    u = 1000 / 110 + 500 / 130 - 300 / 150
+    assert t["price_only_value"] == pytest.approx(u * 155.0)
+    assert t["dividends_value"] == pytest.approx(1920.0 - u * 155.0)
+
+
+def test_gemelo_xirr_y_mxn_con_las_mismas_aportaciones():
+    rows = [("2026-01-02", "CASH", "DEPOSIT", 0, 1000.0, 20000.0), ("2026-02-02", "CASH", "DEPOSIT", 0, 500.0, 10000.0),
+            ("2026-03-02", "CASH", "WITHDRAW", 0, 300.0, 6000.0)]
+    res = P.compute_pnl(T(rows), 0.0, fx_now=21.0, as_of=date(2026, 4, 1))
+    tw = I.benchmark_replica([(pd.Timestamp(d), a) for d, a in FLOWS], PRICES, 0.0)
+    c = P.compare_twin(res, tw)["twin"]
+    # MXN: valor 1,920·21 = 40,320 · aportado neto 20,000 + 10,000 − 6,000 = 24,000 · P&L 16,320 → 68 %
+    assert c["value_mxn"] == pytest.approx(40320.0) and c["pnl_mxn"] == pytest.approx(16320.0)
+    assert c["pct_mxn"] == pytest.approx(16320.0 / 24000.0)
+    # el XIRR del gemelo es el de los mismos flujos con 1,920 al final
+    exp = P.xirr([(date(2026, 1, 2), -1000.0), (date(2026, 2, 2), -500.0), (date(2026, 3, 2), 300.0),
+                  (date(2026, 4, 1), 1920.0)])
+    assert c["xirr_usd"]["annual"] == pytest.approx(exp)
+
+
+def test_gemelo_ultimo_punto_de_la_grafica_coincide_con_la_tabla():
+    res = P.compute_pnl(T(TWIN_TX + [("2026-01-05", "AAA", "BUY", 5, 100.0)]), 800.0, as_of=date(2026, 4, 1))
+    tw = I.benchmark_replica([(pd.Timestamp(c["date"]), c["usd"] if c["kind"] == "DEPOSIT" else -c["usd"])
+                              for c in res["contribs"]], PRICES, res["value"], with_series=True)
+    ser = tw["series"]
+    assert ser["net"].iloc[-1] == pytest.approx(res["net_usd"]) and ser["twin"].iloc[-1] == pytest.approx(tw["bench_value"])
+    nav = pd.Series([500.0, 600.0, 700.0, 800.0], index=PRICES.index)       # posiciones por día
+    path = P.my_value_path(res, nav, ser.index)
+    # efectivo: depósitos 1,000 + 500 − retiro 300 − compra 500 = 700 → 800 + 700 = 1,500 = res["value"] − (diferencia ninguna)
+    assert path.iloc[-1] == pytest.approx(res["value"]) == pytest.approx(1500.0)

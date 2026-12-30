@@ -30,6 +30,7 @@ import math
 import re
 from datetime import date
 
+import numpy as np
 import pandas as pd
 
 CASH_TOL = 1.00          # USD: faltantes menores a esto son redondeo de precios, no un depósito faltante
@@ -118,6 +119,7 @@ def walk_ledger(txns: pd.DataFrame) -> dict:
     buys = sells = divs = adj_effect = 0.0
     cost_sold = realized = 0.0
     cash = 0.0
+    trade_flows: list = []          # (fecha, ventas + dividendos − compras): lo que mueve el efectivo sin ser aportación
 
     rows = _prep(txns)
     k = 0
@@ -168,6 +170,11 @@ def walk_ledger(txns: pd.DataFrame) -> dict:
                 day_out += a
             j += 1
         cash += day_in - day_out
+        dep_in = sum(c["usd"] for c in real if c["date"] == d and c["kind"] == "DEPOSIT")
+        dep_out = sum(c["usd"] for c in real if c["date"] == d and c["kind"] == "WITHDRAW")
+        tf = (day_in - dep_in) - (day_out - dep_out)
+        if tf:
+            trade_flows.append((d, tf))
         if cash < -CASH_TOL:                        # una compra (o retiro) superó el efectivo: depósito faltante
             est.append({"date": d, "kind": "DEPOSIT", "usd": -cash, "mxn": None, "notes": "", "estimated": True,
                         "saved_estimate": False})
@@ -177,7 +184,7 @@ def walk_ledger(txns: pd.DataFrame) -> dict:
     cost_open = sum(held[t] * avg.get(t, 0.0) for t in held if held[t] > 1e-8)
     return {"real": real, "est": est, "oversold": oversold, "buys": buys, "sells": sells, "dividends": divs,
             "adj_effect": adj_effect, "realized": realized, "cost_sold": cost_sold, "cost_open": cost_open,
-            "held": {t: v for t, v in held.items() if v > 1e-8}, "first_date": rows[0]["date"] if rows else None,
+            "trade_flows": trade_flows, "held": {t: v for t, v in held.items() if v > 1e-8}, "first_date": rows[0]["date"] if rows else None,
             "n_txns": len(rows)}
 
 
@@ -337,6 +344,7 @@ def compute_pnl(txns: pd.DataFrame, positions_value: float, *, fx_now: float | N
         "oversold": led["oversold"], "dividends": led["dividends"], "buys": led["buys"], "sells": led["sells"],
         "adj_effect": led["adj_effect"], "realized": led["realized"], "cost_sold": led["cost_sold"],
         "cost_open": led["cost_open"], "flags": flags, "auto_est": led["est"],
+        "trade_flows": led["trade_flows"], "as_of": as_of,
     }
 
 
@@ -401,3 +409,70 @@ def compare_broker(value_app: float, positions_value: float, broker_value: float
     swing = positions_value * band
     return {"diff": diff, "pct": diff / broker_value if broker_value else None, "swing": swing,
             "within_prices": abs(diff) <= swing, "band": band}
+
+
+# ─────────────────────────────────────────────────────────────
+# tu portafolio contra el «gemelo» en el benchmark (mismos depósitos y retiros)
+# ─────────────────────────────────────────────────────────────
+def _side(res: dict, value_usd: float) -> dict:
+    """P&L y XIRR de un valor final dado, medidos igual que `compute_pnl` (mismas aportaciones, mismo TC de hoy)."""
+    net_usd, net_mxn, fx = res["net_usd"], res["net_mxn"], res["fx_now"]
+    pnl = value_usd - net_usd
+    value_mxn = value_usd * fx if fx else None
+    pnl_mxn = (value_mxn - net_mxn) if (value_mxn is not None and net_mxn is not None) else None
+    contribs, as_of = res["contribs"], res["as_of"]
+    sign = lambda c: 1.0 if c["kind"] == "DEPOSIT" else -1.0
+    x_usd = x_mxn = None
+    if contribs and value_usd > 0:
+        x_usd = _xirr_pack([(c["date"], -sign(c) * c["usd"]) for c in contribs] + [(as_of, value_usd)], as_of)
+        if fx and net_mxn is not None:
+            x_mxn = _xirr_pack([(c["date"], -sign(c) * c["mxn"]) for c in contribs] + [(as_of, value_mxn)], as_of)
+    return {"value": value_usd, "pnl": pnl, "pct": pnl / net_usd if net_usd > 0 else None,
+            "value_mxn": value_mxn, "pnl_mxn": pnl_mxn,
+            "pct_mxn": (pnl_mxn / net_mxn) if (pnl_mxn is not None and net_mxn and net_mxn > 0) else None,
+            "xirr_usd": x_usd, "xirr_mxn": x_mxn}
+
+
+def compare_twin(res: dict, twin: dict | None) -> dict:
+    """Tabla lado a lado: tu portafolio (posiciones + efectivo) contra el gemelo en el benchmark que recibió los
+    MISMOS depósitos y retiros. Cada lado trae valor, P&L y % en USD y MXN y la XIRR (anual y del periodo).
+    Si un lado no se puede medir su valor queda en None y `*_reason` explica por qué (nunca se inventa)."""
+    out = {"mine": None, "twin": None, "diff": None, "mine_reason": "", "twin_reason": ""}
+    if res["net_usd"] <= 0 or not res["contribs"]:
+        out["mine_reason"] = out["twin_reason"] = res["reason"] or "No hay aportaciones netas que comparar."
+        return out
+    if res["reason"]:
+        out["mine_reason"] = res["reason"]
+    else:
+        out["mine"] = _side(res, res["value"])
+    if twin is None:
+        out["twin_reason"] = "Sin precios del benchmark: no se puede calcular el portafolio gemelo."
+    elif twin["negative"]:
+        out["twin_reason"] = ("El gemelo sale en negativo: tus retiros son mayores de lo que el índice habría "
+                              "acumulado con tus depósitos hasta esa fecha.")
+    else:
+        out["twin"] = _side(res, twin["bench_value"])
+    m, t = out["mine"], out["twin"]
+    if m and t:
+        sub = lambda a, b: None if (a is None or b is None) else a - b
+        d = {k: sub(m[k], t[k]) for k in ("value", "pnl", "pct", "value_mxn", "pnl_mxn", "pct_mxn")}
+        for k in ("xirr_usd", "xirr_mxn"):
+            d[k] = ({"annual": m[k]["annual"] - t[k]["annual"], "period": m[k]["period"] - t[k]["period"]}
+                    if m[k] and t[k] else None)
+        out["diff"] = d
+    return out
+
+
+def my_value_path(res: dict, nav: pd.Series, index) -> pd.Series:
+    """Valor diario de tu portafolio = posiciones (NAV por día) + efectivo acumulado, sobre los días de `index`.
+    Un movimiento con fecha no hábil cuenta el siguiente día hábil (igual que el TWR)."""
+    idx = pd.DatetimeIndex(index)
+    pos = nav.reindex(nav.index.union(idx)).ffill().reindex(idx).fillna(0.0) if nav is not None and len(nav) else \
+        pd.Series(0.0, index=idx)
+    delta = np.zeros(len(idx))
+    events = [(c["date"], c["usd"] if c["kind"] == "DEPOSIT" else -c["usd"]) for c in res["contribs"]] \
+        + list(res["trade_flows"])
+    for d, amt in events:
+        i = min(int(idx.searchsorted(pd.Timestamp(d))), len(idx) - 1)
+        delta[i] += amt
+    return pos + np.cumsum(delta)

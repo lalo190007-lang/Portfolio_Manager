@@ -905,6 +905,26 @@ def fetch_fx_history(start: str, end: str) -> pd.Series:
     return pd.Series(dtype=float)
 
 
+@st.cache_data(ttl=900, show_spinner=False)
+def _unadjusted_close_cached(ticker: str, start: str, end: str) -> pd.Series:
+    end_incl = (pd.Timestamp(end) + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+    h = yf.Ticker(ticker).history(start=start, end=end_incl, auto_adjust=False)["Close"].dropna()
+    if h.empty:
+        raise _HistoryUnavailable("Yahoo no devolvió cierres sin ajustar.")      # que no se cachee el vacío
+    h.index = pd.to_datetime(h.index).tz_localize(None).normalize()
+    h = h[~h.index.duplicated(keep="last")].sort_index()
+    return h.rename(ticker)
+
+
+def fetch_close_unadjusted(ticker: str, start: str, end: str) -> pd.Series:
+    """Cierre SIN ajustar por dividendos (Yahoo sí lo ajusta por splits). Comparado con el cierre ajustado de
+    `fetch_history`, la diferencia es el efecto de los dividendos reinvertidos. Serie vacía si Yahoo falla."""
+    try:
+        return _unadjusted_close_cached(ticker, start, end)
+    except Exception:
+        return pd.Series(dtype=float)
+
+
 def fx_for_index(index) -> pd.Series | None:
     """USD/MXN vigente en cada fecha de `index` (último dato hasta ese día; el primero si la fecha es anterior
     al historial). None si no hay tipo de cambio. La serie devuelta usa el mismo índice que `index`."""

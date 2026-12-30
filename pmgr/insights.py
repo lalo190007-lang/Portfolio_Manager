@@ -80,22 +80,54 @@ def _idx(series_index: pd.DatetimeIndex, d) -> int:
     return min(int(series_index.searchsorted(pd.Timestamp(d))), len(series_index) - 1)
 
 
-def benchmark_replica(flows: list, bench_px: pd.Series, end_value: float) -> dict | None:
+def benchmark_replica(flows: list, bench_px: pd.Series, end_value: float, price_only: pd.Series | None = None,
+                      with_series: bool = False) -> dict | None:
     """
     "Portafolio gemelo": cada peso que pusiste (o retiraste) se habría puesto (retirado) en el
-    benchmark ese mismo día. Devuelve cuánto valdría hoy y cuánto más/menos ganaste que eso:
+    benchmark ese mismo día (al cierre; si no hubo mercado, el siguiente día hábil). Devuelve cuánto
+    valdría hoy y cuánto más/menos ganaste que eso:
       alpha = valor actual real − valor del gemelo  (en dólares)
+    `flows` = [(fecha, monto)]: > 0 pusiste, < 0 retiraste. Para el gemelo del portafolio son los DEPÓSITOS y
+    RETIROS de `pmgr/pnl.py` (reales o estimados); la atribución por posición lo usa con las compras/ventas de
+    cada una (es otra pregunta: qué habría hecho el índice con el dinero de ESA acción).
+    · price_only: el mismo benchmark SIN ajustar por dividendos (solo splits). La diferencia con `bench_px`
+      (ajustado, que sí trae dividendos reinvertidos) es la parte del resultado que son dividendos.
+    · with_series: agrega `series` (DataFrame diario: net acumulado y valor del gemelo) para graficar.
+    · `negative`: el gemelo vendió más unidades de las que tenía (retiros mayores a lo acumulado) o vale ≤ 0.
     """
     s = bench_px.dropna() if bench_px is not None else pd.Series(dtype=float)
     if s.empty or not flows:
         return None
+    flows = sorted(flows, key=lambda f: pd.Timestamp(f[0]))
+    idx = [_idx(s.index, d) for d, _ in flows]
     units = net = 0.0
-    for d, amt in flows:
-        units += amt / float(s.iloc[_idx(s.index, d)])
+    run = []
+    for (d, amt), i in zip(flows, idx):
+        units += amt / float(s.iloc[i])
         net += amt
-    v_b = units * float(s.iloc[-1])
-    return {"net": net, "bench_value": v_b, "bench_pnl": v_b - net,
-            "actual_value": end_value, "actual_pnl": end_value - net, "alpha": end_value - v_b}
+        run.append(units)
+    p_end = float(s.iloc[-1])
+    v_b = units * p_end
+    out = {"net": net, "bench_value": v_b, "bench_pnl": v_b - net,
+           "actual_value": end_value, "actual_pnl": end_value - net, "alpha": end_value - v_b,
+           "units": units, "bench_end_px": p_end,
+           "negative": bool(min(run) < -1e-9 or v_b <= 0)}
+    if price_only is not None:
+        q = price_only.dropna()
+        if not q.empty:
+            u_q = sum(amt / float(q.iloc[_idx(q.index, d)]) for d, amt in flows)
+            v_q = u_q * float(q.iloc[-1])
+            out.update({"price_only_value": v_q, "dividends_value": v_b - v_q})
+    if with_series:
+        n = len(s)
+        du, dn = np.zeros(n), np.zeros(n)
+        for (d, amt), i in zip(flows, idx):
+            du[i] += amt / float(s.iloc[i])
+            dn[i] += amt
+        i0 = min(idx)
+        out["series"] = pd.DataFrame({"net": np.cumsum(dn)[i0:], "twin": np.cumsum(du)[i0:] * s.values[i0:]},
+                                     index=s.index[i0:])
+    return out
 
 
 def _last_prices(prices_df: pd.DataFrame) -> dict:
@@ -191,26 +223,32 @@ def target_replica(flows: list, prices_df: pd.DataFrame, weights: dict, end_valu
     v_t = sum(units[t] * float(px[t].iloc[-1]) for t in cols)
     return {"net": net, "target_value": v_t, "target_pnl": v_t - net,
             "actual_value": end_value, "alpha": end_value - v_t,
-            "coverage": covered / total if total else 0.0}
+            "coverage": covered / total if total else 0.0,
+            "negative": bool(min(units.values()) < -1e-9 or v_t <= 0)}
 
 
 def opportunity_cost(txns: pd.DataFrame, prices_df: pd.DataFrame, bench: str,
-                     target_weights: dict | None = None) -> dict:
+                     target_weights: dict | None = None, *, contribs: list, my_value: float,
+                     price_only: pd.Series | None = None) -> dict:
     """
-    · twin_bench / twin_target: tu dinero tal cual vs ese mismo dinero en el benchmark / en tus pesos objetivo
+    · twin_bench / twin_target: tu dinero tal cual vs ese mismo dinero en el benchmark / en tus pesos objetivo.
+      El dinero son los DEPÓSITOS y RETIROS (`contribs`, de `pmgr/pnl.py`: reales o estimados): cada depósito compra
+      el benchmark al cierre de ese día y cada retiro vende. Compras, ventas y rebalanceos NO son aportaciones.
+      `my_value` = posiciones + efectivo (el mismo valor del Dashboard).
     · sells: cada venta vs lo que valdría hoy si la hubieras conservado
     · buys : cada compra vs lo que habría hecho el benchmark desde ese día
     """
     flows = position_flows(txns)
     last = _last_prices(prices_df)
     bpx = prices_df[bench] if bench in prices_df.columns else None
-    all_flows = sorted((d, a) for e in flows.values() for d, a in e["flows"])
-    v_end = sum(e["shares"] * last[t] for t, e in flows.items() if t in last)
+    dep_flows = [(pd.Timestamp(c["date"]).normalize(), c["usd"] if c["kind"] == "DEPOSIT" else -c["usd"])
+                 for c in contribs]
     missing = sorted(t for t, e in flows.items() if t not in last and (e["shares"] > 1e-8 or e["flows"]))
-    res = {"missing": missing, "twin_bench": benchmark_replica(all_flows, bpx, v_end) if bpx is not None else None,
+    res = {"missing": missing,
+           "twin_bench": benchmark_replica(dep_flows, bpx, my_value, price_only, with_series=True) if bpx is not None else None,
            "twin_target": None, "sells": pd.DataFrame(), "buys": pd.DataFrame()}
     if target_weights:
-        res["twin_target"] = target_replica(all_flows, prices_df, target_weights, v_end)
+        res["twin_target"] = target_replica(dep_flows, prices_df, target_weights, my_value)
 
     b_end = float(bpx.dropna().iloc[-1]) if bpx is not None and not bpx.dropna().empty else None
     sells, buys = [], []

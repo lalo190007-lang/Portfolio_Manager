@@ -721,7 +721,7 @@ def tab_performance() -> None:
 
     # ── De dónde salió la ganancia y qué costó cada decisión ──
     render_attribution(txns, tickers, bench, first_txn_date)
-    render_opportunity_cost(txns, tickers, bench, first_txn_date)
+    render_opportunity_cost(txns, tickers, bench, first_txn_date, pnl=portfolio_pnl(_nav_now, txns, _missing_px))
 
     # ── Posiciones: beta, riesgo y aporte ─────────────────────
     section("POSICIONES — BETA, RIESGO Y APORTE")
