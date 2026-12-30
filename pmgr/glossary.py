@@ -36,7 +36,8 @@ TERMS: dict[str, str] = {
            "19 de cada 20 días no pierdes más de eso.",
     "CVaR": "Pérdida promedio en esos peores días (los que superan al VaR). Dice qué tan mal es cuando va mal.",
     "TWR": "Rendimiento ponderado por tiempo: mide la habilidad de inversión sin importar cuándo ni cuánto aportaste.",
-    "XIRR": "Rendimiento anual de TU dinero: tiene en cuenta cuándo y cuánto pusiste. Con períodos cortos se exagera.",
+    "XIRR": "Rendimiento anual de TU dinero: depósitos y retiros son los flujos y el valor actual (posiciones + efectivo) "
+            "es el flujo final. Tiene en cuenta cuándo y cuánto pusiste. Con menos de un año la anualizada se exagera.",
     "Retorno anualizado": "El rendimiento del período proyectado a un año. Con menos de un año de datos es solo una "
                           "proyección, no un histórico real.",
     "Tasa libre de riesgo": "Lo que rendiría una inversión sin riesgo (T-Bill o CETES). Es la vara con la que se mide si valió la pena arriesgar.",
@@ -68,7 +69,8 @@ TERMS: dict[str, str] = {
     "Upside": "Cuánto subiría el precio hasta el objetivo promedio de los analistas.",
     "Split": "División de acciones: cada título se convierte en varios (o varios en uno). El valor total no cambia, solo la cantidad y el precio.",
     "Stop loss": "Precio al que decides vender para limitar la pérdida.",
-    "Aportado neto": "Lo que has puesto de tu bolsillo: compras menos ventas.",
+    "Aportado neto": "El dinero que realmente metiste de tu bolsillo: depósitos − retiros (no compras − ventas). Comprar, vender o "
+                     "rebalancear no cambia esta cifra; el P&L total se mide sobre ella.",
     "Rendimiento por acción": "Cuánto rindió cada acción mientras la tuviste, sin importar cuánto dinero pusiste en ella.",
     "Fuera de muestra": "Prueba honesta: el portafolio se arma usando solo datos ANTERIORES a una fecha y luego se mide qué pasó DESPUÉS, que "
                         "el método no conocía. Es la mejor señal de si el resultado se sostiene o solo se ajustó al pasado.",

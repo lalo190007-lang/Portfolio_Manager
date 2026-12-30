@@ -29,18 +29,19 @@ from pmgr.data import (
     clear_history_cache,
     fetch_history,
     fetch_live_prices,
-    get_usd_mxn,
 )
 from pmgr.engine import (
     adjusted_transactions_df,
     build_portfolio_equity,
     build_portfolio_equity_from_transactions,
     build_twr_series,
-    compute_money_summary,
     compute_performance_metrics,
     compute_realized_pnl,
     holdings_df,
+    legacy_pnl_numbers,
+    portfolio_pnl,
 )
+from pmgr.pages.pnl_panel import render_money_panel
 from pmgr.pages.attribution import (
     render_attribution,
     render_opportunity_cost,
@@ -425,32 +426,14 @@ def tab_performance() -> None:
     bench_metrics = compute_performance_metrics(bench_returns, rf_rate) if not bench_returns.empty else {}
 
     # ── Tu dinero: cuánto pusiste, cuánto ganaste ─────────────
-    section("TU DINERO")
+    # La aritmética (aportado neto, P&L, XIRR, estimación de depósitos) vive en pmgr/pnl.py y es la MISMA función que usan
+    # el Dashboard y la barra de arriba.
     _live_now = fetch_live_prices(tuple(sorted(hdf["Ticker"].tolist())))
     _nav_now  = sum(float(r["Shares"]) * _live_now.get(r["Ticker"], {}).get("price", 0)
                     for _, r in hdf.iterrows())
-    _fx_now = get_usd_mxn() if currency == "MXN" else 1.0
-    # En pesos cada flujo se convierte al tipo de cambio de SU fecha (no al de hoy)
-    _ms = compute_money_summary(txns, _nav_now, fx=fx_series if currency == "MXN" else None,
-                                fx_now=_fx_now if currency == "MXN" else None)
-    _cur = "MXN " if currency == "MXN" else ""
-    mk1, mk2, mk3, mk4, mk5 = st.columns(5)
-    with mk1: kpi_card("Aportado neto", f"{_cur}${_ms['net_contrib']:,.0f}",
-                       f"compras {_cur}${_ms['buys']:,.0f} − ventas {_cur}${_ms['sells']:,.0f}")
-    with mk2: kpi_card("Valor actual", f"{_cur}${_nav_now * _fx_now:,.0f}")
-    with mk3: kpi_card("Ganancia total", f"{_cur}${_ms['gain']:+,.0f}",
-                       "incluye ventas y dividendos",
-                       accent=C_GREEN if _ms["gain"] >= 0 else C_RED)
-    with mk4: kpi_card("Dividendos cobrados", f"{_cur}${_ms['dividends']:,.2f}",
-                       "regístralos como Dividendo")
-    with mk5:
-        _x = _ms["xirr"]
-        kpi_card("XIRR (anual)", f"{_x:+.1%}" if _x is not None else "—",
-                 f"ponderado por dinero · {'MXN' if currency == 'MXN' else 'USD'}",
-                 accent=(C_GREEN if (_x or 0) >= 0 else C_RED) if _x is not None else "")
-    st.caption("**TWR** (abajo) mide la habilidad de inversión sin importar cuándo aportaste. "
-               "**XIRR** mide el rendimiento real de TU dinero: pesa más los periodos en que "
-               "tenías más capital invertido.")
+    _missing_px = [r["Ticker"] for _, r in hdf.iterrows() if not _live_now.get(r["Ticker"], {}).get("price", 0)]
+    render_money_panel(pnl=portfolio_pnl(_nav_now, txns, _missing_px),
+                       legacy=legacy_pnl_numbers(_nav_now, hdf, txns), currency=currency)
 
     # ── KPIs comparativos ─────────────────────────────────────
     section("MÉTRICAS COMPARATIVAS")

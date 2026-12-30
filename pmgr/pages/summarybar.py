@@ -19,6 +19,7 @@ from pmgr.mktcal import (
     _fmt_dia,
     _get_market_status,
 )
+from pmgr.pnl import mask_amounts
 from pmgr.privacy import is_private
 from pmgr.theme import (
     C_GOLD,
@@ -68,9 +69,15 @@ def render_summary_bar() -> None:
     day_txt, day_c = _signed(tot["day_pct"], pct=True)
     if not private:
         day_txt += f" · {_signed(tot['day_usd'])[0]}"
-    ret_txt, ret_c = _signed(tot["total_ret"], pct=True)
-    if not private:
-        ret_txt += f" · {_signed(tot['total_pnl'])[0]}"
+    pnl = tot["pnl"]
+    if tot["total_ret"] is None:        # sin aportaciones medibles: nada de % engañoso
+        ret_txt, ret_c = "—", C_MUTED
+    else:
+        ret_txt, ret_c = _signed(tot["total_ret"], pct=True)
+        if not private:
+            ret_txt += f" · {_signed(tot['total_pnl'])[0]}"
+        if pnl["estimated"]:
+            ret_txt += " est."
     label, mclr = _MKT[mkt["status"]]
     d_clr = {"ok": C_GREEN, "warn": C_ORANGE, "bad": C_RED}[health["level"]]
     if health["level"] == "ok":
@@ -82,7 +89,11 @@ def render_summary_bar() -> None:
     parts = []
     if not private:
         parts.append(cell("Valor", f"{_USD}{tot['nav']:,.2f}"))
-    parts += [cell("Hoy", day_txt, day_c), cell("P&amp;L total", ret_txt, ret_c)]
+    pnl_tip = html.escape((mask_amounts(pnl["reason"]) if private else pnl["reason"]) if tot["total_ret"] is None else
+                          "P&L sobre aportaciones netas" + (" (con depósitos estimados)" if pnl["estimated"] else ""),
+                          quote=True)
+    parts += [cell("Hoy", day_txt, day_c),
+              f"<span title='{pnl_tip}'>{cell('P&amp;L total', ret_txt, ret_c)}</span>"]
     status = (f"<span class='pm-st-r pm-st-hide-sm' title='{tip}'><span class='pm-st-dot' style='background:{mclr};'></span>"
               f"<span class='pm-st-v' style='color:{mclr};'>{label}</span></span>"
               f"<span class='pm-st-hide-sm' title='{tip}'><span class='pm-st-dot' style='background:{d_clr};'></span>"

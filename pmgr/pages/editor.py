@@ -85,7 +85,8 @@ def transactions_to_csv(txns: list[dict]) -> str:
     for col in CSV_COLUMNS:
         if col not in df.columns:
             df[col] = ""
-    return df[CSV_COLUMNS].to_csv(index=False)
+    cols = CSV_COLUMNS + (["MXN"] if "MXN" in df.columns and df["MXN"].notna().any() else [])   # pesos de depósitos/retiros
+    return df[cols].to_csv(index=False)
 
 
 def csv_rebalance_to_transactions(content: bytes, txn_date: str | None = None) -> tuple[list[dict], list[str]]:
@@ -202,6 +203,7 @@ def csv_to_transactions(content: bytes) -> tuple[list[dict], list[str]]:
         "price":"Price","precio":"Price","costo":"Price","avgcost":"Price","avg_cost":"Price",
         "date":"Date","fecha":"Date",
         "notes":"Notes","notas":"Notes","nota":"Notes",
+        "mxn":"MXN","monto mxn":"MXN","pesos":"MXN","monto en pesos":"MXN",
     }
     df.rename(columns={c: rename_map.get(c.lower(), c) for c in df.columns}, inplace=True)
 
@@ -237,8 +239,16 @@ def csv_to_transactions(content: bytes) -> tuple[list[dict], list[str]]:
             txn_date = str(_today_mx())
         notes = str(row.get("Notes","")).strip()
         if notes.lower() == "nan": notes = ""
-        rows.append({"Ticker":ticker,"Type":txn_type,"Shares":shares,
-                     "Price":price,"Date":txn_date,"Notes":notes})
+        new_row = {"Ticker":ticker,"Type":txn_type,"Shares":shares,
+                   "Price":price,"Date":txn_date,"Notes":notes}
+        if txn_type in ("DEPOSIT", "WITHDRAW") and "MXN" in df.columns:      # monto en pesos (opcional)
+            try:
+                mxn = float(str(row.get("MXN", "")).replace("$", "").replace(",", ""))
+            except Exception:
+                mxn = 0.0
+            if mxn == mxn and mxn > 0:                                       # vacío / NaN / 0 = sin capturar
+                new_row["MXN"] = mxn
+        rows.append(new_row)
     return rows, errors
 
 
@@ -564,6 +574,7 @@ def tab_editor() -> None:
             st.session_state["txn_sh"] = 0.0
             st.session_state["txn_px"] = 0.0
             st.session_state["txn_amt"] = 0.0
+            st.session_state["txn_mxn"] = 0.0
             st.session_state["txn_notes"] = ""
         # Los botones rápidos escriben directo en el estado del campo (antes de crearlo)
         if "_txn_sh_val" in st.session_state:
@@ -576,6 +587,17 @@ def tab_editor() -> None:
             txn_price = st.number_input(f"Monto ({ccy_t}):" if ccy_t == "MXN" else "Monto ($USD):",
                                         min_value=0.0, step=1.0,
                                         format="%.2f", key="txn_amt")
+            txn_mxn = 0.0
+            if tipo in ("DEPOSIT", "WITHDRAW"):
+                txn_mxn = st.number_input(
+                    "Monto en pesos (MXN):", min_value=0.0, step=10.0, format="%.2f", key="txn_mxn",
+                    help="Los pesos que realmente " + ("depositaste" if tipo == "DEPOSIT" else "retiraste") +
+                         " (de ahí sale tu P&L en pesos y la parte cambiaria). Si lo dejas en 0 queda sin capturar: "
+                         "la app NO lo rellena con el tipo de cambio de hoy.")
+                if txn_mxn > 0 and txn_price > 0:
+                    st.caption(f"Tipo de cambio implícito: {txn_mxn / txn_price:,.4f} MXN por USD.")
+                elif txn_price > 0:
+                    st.caption("Sin monto en pesos: el P&L y la XIRR en MXN quedarán sin calcular hasta que lo captures.")
         else:
             tc1, tc2 = st.columns(2)
             with tc1:
@@ -628,14 +650,17 @@ def tab_editor() -> None:
                         txn_shares = owned_now
 
                 txns = list(st.session_state.get("transactions", []))
-                txns.append({
+                _new_txn = {
                     "Ticker": txn_ticker,
                     "Type":   tipo,
                     "Shares": txn_shares,
                     "Price":  txn_price,
                     "Date":   str(txn_date),
                     "Notes":  txn_notes.strip(),
-                })
+                }
+                if tipo in ("DEPOSIT", "WITHDRAW") and txn_mxn > 0:       # pesos del movimiento (opcional)
+                    _new_txn["MXN"] = float(txn_mxn)
+                txns.append(_new_txn)
                 st.session_state["transactions"] = txns
                 st.session_state["_flash"] = (
                     f"✅ {TXN_LABELS[tipo]}: {sym_t}{monto:,.2f}" if is_cash
@@ -671,8 +696,10 @@ def tab_editor() -> None:
                 if txns_df["Ticker"].map(is_mxn_ticker).any():
                     st.caption("💱 **Moneda del Precio:** tickers **.MX → pesos (MXN)**; el resto y el efectivo "
                                "(CASH) → dólares (USD). Los .MX se convierten a USD con el tipo de cambio de su fecha.")
+                if "MXN" not in txns_edit.columns:
+                    txns_edit["MXN"] = float("nan")
                 edited_txns = st.data_editor(
-                    txns_edit[["Ticker", "Type", "Shares", "Price", "Date", "Notes"]],
+                    txns_edit[["Ticker", "Type", "Shares", "Price", "Date", "Notes", "MXN"]],
                     column_config={
                         "Ticker": st.column_config.TextColumn("Ticker", width="small"),
                         "Type":   st.column_config.SelectboxColumn("Tipo", options=TXN_TYPES, width="small"),
@@ -682,6 +709,10 @@ def tab_editor() -> None:
                             help="Tickers .MX en pesos (MXN); los demás y CASH en dólares (USD)."),
                         "Date":   st.column_config.DateColumn("Fecha"),
                         "Notes":  st.column_config.TextColumn("Notas"),
+                        "MXN":    st.column_config.NumberColumn(
+                            "Monto MXN", format="%.2f", min_value=0,
+                            help="Solo para depósitos y retiros: los pesos que realmente movió ese depósito/retiro "
+                                 "(vacío = sin capturar; no se rellena con el tipo de cambio de hoy)."),
                     },
                     num_rows="dynamic",
                     width="stretch",
@@ -702,7 +733,14 @@ def tab_editor() -> None:
                             lambda x: x.strftime("%Y-%m-%d") if pd.notnull(x) else str(_today_mx())
                         )
                         _push_undo("editar el log")
-                        st.session_state["transactions"] = rows.to_dict("records")
+                        _recs = rows.to_dict("records")
+                        for _r in _recs:                      # MXN solo en depósitos/retiros y nunca como NaN
+                            _m = pd.to_numeric(_r.get("MXN"), errors="coerce")
+                            if _r["Type"] in ("DEPOSIT", "WITHDRAW") and pd.notna(_m) and _m > 0:
+                                _r["MXN"] = float(_m)
+                            else:
+                                _r.pop("MXN", None)
+                        st.session_state["transactions"] = _recs
                         st.session_state.pop("txns_editor", None)
                         st.session_state["_flash"] = "✅ Log actualizado."
                         st.rerun()

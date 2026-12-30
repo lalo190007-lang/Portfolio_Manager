@@ -130,8 +130,9 @@ def _chip(label_html: str, value: str, color: str, frac: float, d: int) -> str:
             f'<span class="pm-chip-v" style="color:{color};">{value}</span>{_gauge(frac, color)}</div>')
 
 
-def _tile(label: str, value: str, sub: str, color: str, d: int, extra: str = "") -> str:
-    return (f'<div class="pm-tile" style="--c:{color};--d:{d}ms;"><div class="pm-tile-main"><span class="pm-tile-k">{label}</span>'
+def _tile(label: str, value: str, sub: str, color: str, d: int, extra: str = "", title: str = "") -> str:
+    tip = f' title="{title}"' if title else ""
+    return (f'<div class="pm-tile"{tip} style="--c:{color};--d:{d}ms;"><div class="pm-tile-main"><span class="pm-tile-k">{label}</span>'
             f'<span class="pm-serif pm-tile-v" style="color:{color};">{value}</span>'
             f'<span class="pm-tile-s" style="color:{color};">{sub}</span></div>'
             f'<div class="pm-tile-viz">{extra}</div></div>')
@@ -143,18 +144,28 @@ def _mini(label: str, value: str, color: str, frac: float | None = None) -> str:
     return f'<span class="pm-mini"><em>{label}</em>{bar}<b style="color:{color};">{value}</b></span>'
 
 
+def _pnl_tile(total_pnl: float | None, total_ret: float | None, viz: str, est: bool, reason: str) -> str:
+    """Tarjeta de P&L total: medido sobre aportaciones netas. Sin aportaciones medibles muestra «—» y por qué."""
+    if total_pnl is None or total_ret is None:
+        why = html.escape(reason or "sin aportaciones registradas")
+        return _tile("P&amp;L total", "—", "sin aportado neto medible", C_MUTED, 160, "", title=why)
+    sub = f"{total_ret:+.2%} sobre aportado neto" + (" · estimado" if est else "")
+    return _tile("P&amp;L total", f"{_arrow(total_pnl)} {_money(abs(total_pnl))}", sub, _sign_clr(total_pnl), 160, viz)
+
+
 def hero_html(*, nav: float, fx: float, cost_total: float, cash: float | None, day_label: str,
-              daily_usd: float, daily_pct: float, total_pnl: float, total_ret: float, bench: str,
+              daily_usd: float, daily_pct: float, total_pnl: float | None, total_ret: float | None, bench: str,
               alpha_today: float, bench_today: float, risk: dict, n_pos: int,
               movers: tuple | None, spark_values=None, contrib: list | None = None,
-              pnl_parts: tuple | None = None) -> str:
+              pnl_parts: tuple | None = None, pnl_est: bool = False, pnl_reason: str = "",
+              cash_est: bool = False) -> str:
     """Portada: valor, mini-gráfica de los últimos 90 días, tres cifras clave y medidores de riesgo."""
     up = daily_usd >= 0
     glow = C_GREEN if up else C_RED
     sub = (f'<span>≈ {_USD}{nav * fx:,.0f} MXN</span><span class="pm-dot">·</span>'
            f'<span>Invertido {_USD}{cost_total:,.0f}</span>')
     if cash is not None:
-        sub += f'<span class="pm-dot">·</span><span style="color:{C_BLUE};">Efectivo {_USD}{cash:,.2f}</span>'
+        sub += f'<span class="pm-dot">·</span><span style="color:{C_BLUE};">Efectivo {_USD}{cash:,.2f}{" est." if cash_est else ""}</span>'
     mv = ""
     if movers:
         (bt, bp), (wt, wp) = movers
@@ -187,12 +198,11 @@ def hero_html(*, nav: float, fx: float, cost_total: float, cash: float | None, d
     if pnl_parts:                     # (no realizado, realizado, dividendos)
         pm_ = max(abs(x) for x in pnl_parts) or 1e-9
         pnl_viz = "".join(_mini(k, _money(v, True), _sign_clr(v), abs(v) / pm_)
-                          for k, v in zip(("No realizado", "Realizado", "Dividendos"), pnl_parts))
+                          for k, v in zip(("No realizado", "Realizado", "Dividendos", "Ajustes broker"), pnl_parts))
     tiles = "".join([
         _tile(html.escape(day_label), f"{_arrow(daily_usd)} {_money(abs(daily_usd))}", f"{daily_pct:+.2%}",
               _sign_clr(daily_usd), 80, day_viz),
-        _tile("P&amp;L total", f"{_arrow(total_pnl)} {_money(abs(total_pnl))}", f"{total_ret:+.2%} sobre lo invertido",
-              _sign_clr(total_pnl), 160, pnl_viz),
+        _pnl_tile(total_pnl, total_ret, pnl_viz, pnl_est, pnl_reason),
         _tile(f"vs {bench} hoy", f"{alpha_today:+.2%}", f"{bench}: {bench_today:+.2%}", _sign_clr(alpha_today), 240, vs),
     ])
     sh, av, mdd, v95, beta = (risk.get("sh", 0) or 0), (risk.get("av", 0) or 0), (risk.get("mdd", 0) or 0), \

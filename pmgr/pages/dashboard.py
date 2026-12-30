@@ -44,11 +44,13 @@ from pmgr.engine import (
     adjusted_transactions_df,
     build_portfolio_equity_from_transactions,
     build_twr_series,
-    compute_cash_balance,
     compute_realized_pnl,
     holdings_df,
+    portfolio_pnl,
     transactions_df,
 )
+from pmgr.pnl import mask_amounts
+from pmgr.privacy import is_private
 from pmgr.mktcal import (
     price_day_label,
 )
@@ -173,12 +175,13 @@ def tab_dashboard() -> None:
     daily_usd    = df_live["Var. Día $"].sum()
     daily_pct    = daily_usd / (nav - daily_usd) if (nav - daily_usd) > 0 else 0.0
     unrealized_pnl = nav - cost_total
-    total_pnl      = unrealized_pnl + total_realized_pnl + _pnl_data.get("total_dividends", 0.0)
-    # El % se mide sobre TODO lo que has invertido (lo que sigue abierto + el costo de lo que ya
-    # vendiste); antes solo se usaba el costo de las posiciones actuales y, si habías cerrado
-    # posiciones con ganancia, el porcentaje salía inflado.
-    _cost_all = cost_total + sum(v.get("cost_sold", 0.0) for v in _realized_map.values())
-    total_ret    = total_pnl / _cost_all if _cost_all > 0 else 0.0
+    # P&L total medido sobre APORTACIONES NETAS (depósitos − retiros), con la misma función que la barra de
+    # arriba: el dinero que se recicla en un rebalanceo ya no cuenta varias veces. Valor = posiciones + efectivo.
+    _missing_px = [str(r["Emisora"]) for _, r in df_live.iterrows() if not r["Precio"] or r["Precio"] <= 0]
+    _pnl = portfolio_pnl(nav, adjusted_transactions_df(), _missing_px)
+    total_pnl = _pnl["pnl_usd"]
+    total_ret = _pnl["pct_usd"]
+    _mask = mask_amounts if is_private() else (lambda t: t)       # en modo privado los avisos no llevan montos
     alpha_today  = daily_pct - bench_today
 
     # ── Métricas de riesgo (cached) ─────────────────────────
@@ -223,7 +226,7 @@ def tab_dashboard() -> None:
     # SECCIÓN 1: PORTADA — se reserva el lugar aquí y se dibuja más abajo, cuando ya existe la
     # curva de los últimos 90 días (la mini-gráfica de la portada)
     # ═══════════════════════════════════════════════════════════
-    _cash = compute_cash_balance(adjusted_transactions_df())
+    _cash = _pnl["cash"] if _pnl["contribs"] else None
     hero_ph = st.empty()
 
     # ═══════════════════════════════════════════════════════════
@@ -299,8 +302,17 @@ def tab_dashboard() -> None:
         bench_today=bench_today, risk=risk, n_pos=len(df_live), movers=_mv,
         spark_values=(list(port_c.tail(90).values) if port_c is not None and len(port_c) >= 3 else None),
         contrib=_ctb,
-        pnl_parts=(float(unrealized_pnl), float(total_realized_pnl), float(_pnl_data.get("total_dividends", 0.0)))),
+        pnl_parts=(float(unrealized_pnl), float(total_realized_pnl), float(_pnl_data.get("total_dividends", 0.0)))
+                  + ((float(_pnl["adj_effect"]),) if abs(_pnl["adj_effect"]) >= 0.005 else ()),
+        pnl_est=_pnl["estimated"], pnl_reason=_pnl["reason"], cash_est=_pnl["estimated"]),
         unsafe_allow_html=True)
+    if total_pnl is None:
+        st.warning("**P&L total sin medir:** " + (_mask(_pnl["reason"]) or "sin aportaciones registradas") +
+                   " Depósitos y retiros se capturan en Portfolio → Registrar transacción.")
+    elif _pnl["flags"]:
+        _fl = [t for lvl, t in _pnl["flags"] if lvl == "warn" or _pnl["estimated"] and "ESTIMADOS" in t]
+        if _fl:
+            st.caption("⚠️ " + _mask(" · ".join(_fl)))
     if _monthly_hero:
         st.markdown(calendar_html(_monthly_hero, _monthly_bench, bench), unsafe_allow_html=True)
 

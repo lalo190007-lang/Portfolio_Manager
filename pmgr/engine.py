@@ -1,4 +1,4 @@
-"""Transacciones, splits, posiciones, P&L, TWR y XIRR."""
+"""Transacciones, splits, posiciones, P&L realizado y TWR. El P&L total sobre aportaciones netas y la XIRR viven en pmgr/pnl.py."""
 
 import os
 import json
@@ -31,6 +31,7 @@ from pmgr.data import (
     _yf_errors_dict,
     fx_for_index,
 )
+from pmgr import pnl as _pnl
 from pmgr.storage import (
     _load_anthropic_key,
     _load_banxico_token,
@@ -332,6 +333,8 @@ def transactions_df() -> pd.DataFrame:
     df["Ticker"] = df["Ticker"].astype(str).str.strip().str.upper()
     df["Type"]   = df["Type"].astype(str).str.upper()
     df["Notes"]  = df["Notes"].fillna("").astype(str)
+    if "MXN" in df.columns:      # monto en pesos de depósitos/retiros (opcional; vacío = no capturado)
+        df["MXN"] = pd.to_numeric(df["MXN"], errors="coerce")
     return df[df["Ticker"] != ""].reset_index(drop=True)
 
 
@@ -648,112 +651,6 @@ def compute_realized_pnl(txns: pd.DataFrame) -> dict:
             "total_dividends": round(total_div, 4)}
 
 
-def compute_cash_balance(txns: pd.DataFrame) -> float | None:
-    """
-    Efectivo disponible en el broker. Solo tiene sentido si el usuario registra
-    depósitos; si no hay ningún DEPOSIT devuelve None.
-    """
-    if txns.empty or not (txns["Type"] == "DEPOSIT").any():
-        return None
-    cash = 0.0
-    for _, r in txns.iterrows():
-        tp, amt = r["Type"], float(r["Shares"]) * float(r["Price"])
-        if tp == "DEPOSIT":    cash += _txn_amount(float(r["Shares"]), float(r["Price"]))
-        elif tp == "WITHDRAW": cash -= _txn_amount(float(r["Shares"]), float(r["Price"]))
-        elif tp == "DIVIDEND": cash += _txn_amount(float(r["Shares"]), float(r["Price"]))
-        elif tp == "BUY":      cash -= amt
-        elif tp == "SELL":     cash += amt
-    return cash
-
-
-def _fx_rate_at(fx: "pd.Series | None", d) -> float:
-    """Tipo de cambio (USD→MXN) vigente en la fecha `d`: el último dato hasta ese día
-    (o el primero disponible si la fecha es anterior al historial). Sin serie → 1.0."""
-    if fx is None or len(fx) == 0:
-        return 1.0
-    s = fx.dropna()
-    if s.empty:
-        return 1.0
-    v = s.asof(pd.Timestamp(d))
-    return float(s.iloc[0] if pd.isna(v) else v)
-
-
-def compute_money_summary(txns: pd.DataFrame, current_nav: float,
-                          fx: "pd.Series | None" = None, fx_now: float | None = None) -> dict:
-    """Aportado, retirado, dividendos y ganancia total del portafolio.
-    En USD; con `fx` (serie USD/MXN por fecha) todo se mide en PESOS: cada compra, venta y
-    dividendo se convierte al tipo de cambio de SU fecha y el valor actual al de hoy, así la
-    ganancia en pesos incluye lo que ganaste o perdiste por el tipo de cambio (antes se
-    multiplicaba todo por el tipo de cambio de hoy, que no es lo que realmente aportaste)."""
-    buys = sells = divs = 0.0
-    held: dict[str, float] = {}
-    for _, r in (_sort_txns(txns).iterrows() if not txns.empty else []):
-        t, sh, px, tp = r["Ticker"], float(r["Shares"]), float(r["Price"]), r["Type"]
-        k = _fx_rate_at(fx, r["Date"])
-        if tp == "BUY":
-            buys += sh * px * k; held[t] = held.get(t, 0) + sh
-        elif tp == "SELL":
-            sold = min(sh, held.get(t, 0.0))            # igual que el P&L realizado: no vendes más de lo que hay
-            sells += sold * px * k; held[t] = held.get(t, 0.0) - sold
-        elif tp == "DIVIDEND":
-            divs += _txn_amount(sh, px) * k
-        elif tp == "ADJUSTMENT":
-            delta = (sh - held.get(t, 0)) * px * k      # corrección valorada al costo informado
-            if delta >= 0: buys += delta
-            else:          sells -= delta
-            held[t] = sh
-    nav = current_nav * ((fx_now if fx_now else _fx_rate_at(fx, _today_mx())) if fx is not None else 1.0)
-    return {"buys": buys, "sells": sells, "dividends": divs,
-            "net_contrib": buys - sells,
-            "gain": nav + sells + divs - buys,
-            "nav": nav,
-            "xirr": compute_xirr(txns, current_nav, fx=fx, fx_now=fx_now)}
-
-
-def compute_xirr(txns: pd.DataFrame, current_nav: float,
-                 as_of: date | None = None,
-                 fx: "pd.Series | None" = None, fx_now: float | None = None) -> float | None:
-    """
-    Rendimiento ponderado por dinero (XIRR anual): toma en cuenta CUÁNDO y
-    CUÁNTO aportaste. Compras = salida de dinero, ventas/dividendos = entrada,
-    valor actual del portafolio = entrada final. Con `fx`, en pesos (flujos al tipo de cambio de su fecha).
-    """
-    if txns.empty or current_nav <= 0:
-        return None
-    from scipy.optimize import brentq
-    as_of = as_of or _today_mx()
-    flows: list[tuple[date, float]] = []
-    held: dict[str, float] = {}
-    for _, r in _sort_txns(txns).iterrows():
-        d, t, sh, px, tp = r["Date"].date(), r["Ticker"], float(r["Shares"]), float(r["Price"]), r["Type"]
-        k = _fx_rate_at(fx, d)
-        if tp == "BUY":
-            flows.append((d, -sh * px * k)); held[t] = held.get(t, 0) + sh
-        elif tp == "SELL":
-            sold = min(sh, held.get(t, 0.0))
-            flows.append((d, sold * px * k)); held[t] = held.get(t, 0.0) - sold
-        elif tp == "DIVIDEND":
-            flows.append((d, _txn_amount(sh, px) * k))
-        elif tp == "ADJUSTMENT":
-            # Corrección: los títulos agregados/quitados se valoran al costo informado
-            flows.append((d, -(sh - held.get(t, 0)) * px * k)); held[t] = sh
-    nav = current_nav * ((fx_now if fx_now else _fx_rate_at(fx, as_of)) if fx is not None else 1.0)
-    flows.append((as_of, nav))
-    if not any(f < 0 for _, f in flows):
-        return None
-    d0 = min(d for d, _ in flows)
-    yrs = [(d - d0).days / 365.25 for d, _ in flows]
-    if max(yrs) < 1 / 365.25:
-        return None
-
-    def npv(rate):
-        return sum(f / (1 + rate) ** y for (_, f), y in zip(flows, yrs))
-    try:
-        return float(brentq(npv, -0.99, 100.0, maxiter=200))
-    except Exception:
-        return None
-
-
 def _push_undo(what: str) -> None:
     """Guarda una copia del log antes de un cambio masivo para poder deshacerlo."""
     st.session_state["_txns_undo"] = {
@@ -798,24 +695,55 @@ def all_tickers() -> list[str]:
     return [t for t in tickers if t.strip()]
 
 
+def legacy_pnl_numbers(nav: float, hdf: pd.DataFrame, txns_adj: pd.DataFrame) -> dict:
+    """La fórmula ANTERIOR del P&L total (sobre costo abierto + costo de lo vendido). Ya no se muestra como
+    cifra principal; queda solo para la conciliación contra el cálculo nuevo."""
+    cost = sum(float(r["Shares"]) * float(r["AvgCost"]) for _, r in hdf.iterrows())
+    pn = compute_realized_pnl(txns_adj)
+    sold = sum(v.get("cost_sold", 0.0) for v in pn["by_ticker"].values())
+    return {**_pnl.legacy_numbers(nav, cost, pn["total_realized"], pn["total_dividends"], sold),
+            "cost_open": cost, "realized": pn["total_realized"], "dividends": pn["total_dividends"]}
+
+
+def portfolio_pnl(nav: float, txns_adj: pd.DataFrame, missing_prices: list | None = None) -> dict:
+    """P&L total sobre aportaciones netas (UNA sola función: Dashboard, barra de arriba y Performance).
+    `nav` = valor de las posiciones a precio de mercado. Toma el USD/MXN de hoy y el historial de Yahoo
+    (nunca inventa uno) y los depósitos estimados que el usuario haya corregido en esta sesión."""
+    today = _today_mx()
+    fx_series = None
+    if txns_adj is not None and not txns_adj.empty:
+        try:
+            d0 = pd.to_datetime(txns_adj["Date"], errors="coerce").min()
+            if pd.notna(d0):
+                from pmgr.data import fetch_fx_history
+                s_ = fetch_fx_history((d0 - pd.Timedelta(days=10)).strftime("%Y-%m-%d"), today.strftime("%Y-%m-%d"))
+                fx_series = s_ if not s_.empty else None
+        except Exception:
+            fx_series = None
+    from pmgr.data import fx_now as _fx_now
+    ov = st.session_state.get("_est_dep") or {}
+    override = ov.get("rows") if ov.get("fp") == _txns_fingerprint(st.session_state.get("transactions", [])) else None
+    return _pnl.compute_pnl(txns_adj, nav, fx_now=_fx_now(), fx_series=fx_series, est_override=override,
+                            as_of=today, missing_prices=missing_prices)
+
+
 def portfolio_totals(hdf: pd.DataFrame, prices: dict, txns_adj: pd.DataFrame) -> dict:
-    """Valor, cambio del día y P&L total del portafolio con LA MISMA fórmula del Dashboard
-    (P&L total = no realizado + realizado + dividendos, medido sobre todo lo invertido)."""
-    nav = cost = day = 0.0
+    """Valor de las posiciones, cambio del día y P&L total (sobre aportaciones netas) para la barra de arriba.
+    `total_pnl` y `total_ret` son None cuando no se pueden medir (sin aportaciones, aportado neto ≤ 0…)."""
+    nav = day = 0.0
+    missing = []
     for _, r in hdf.iterrows():
-        sh, avg = float(r["Shares"]), float(r["AvgCost"])
+        sh = float(r["Shares"])
         p = prices.get(r["Ticker"], {})
         price, prev = float(p.get("price", 0) or 0), float(p.get("prev_close", 0) or 0)
         nav += sh * price
-        cost += sh * avg
+        if price <= 0:
+            missing.append(str(r["Ticker"]))
         if price > 0 and prev > 0:
             day += (price - prev) * sh
-    pn = compute_realized_pnl(txns_adj)
-    total_pnl = (nav - cost) + pn["total_realized"] + pn["total_dividends"]
-    cost_all = cost + sum(v.get("cost_sold", 0.0) for v in pn["by_ticker"].values())
-    return {"nav": nav, "cost_open": cost, "day_usd": day,
-            "day_pct": day / (nav - day) if (nav - day) > 0 else 0.0,
-            "total_pnl": total_pnl, "total_ret": total_pnl / cost_all if cost_all > 0 else 0.0}
+    pnl = portfolio_pnl(nav, txns_adj, missing)
+    return {"nav": nav, "day_usd": day, "day_pct": day / (nav - day) if (nav - day) > 0 else 0.0,
+            "total_pnl": pnl["pnl_usd"], "total_ret": pnl["pct_usd"], "pnl": pnl}
 
 
 def recent_purchases(txns: pd.DataFrame, held: list, days: int,
