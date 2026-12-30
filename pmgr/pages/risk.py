@@ -125,9 +125,10 @@ def render_concentration(hdf: pd.DataFrame, returns_df: pd.DataFrame, bench: str
                    "Si ese grupo cae, arrastra una parte grande de tu portafolio.")
     notes = ["Los fondos/ETF se agrupan por su categoría porque no se desglosa su contenido; "
              "un ETF de tecnología suma riesgo de tecnología aunque aquí aparezca aparte."]
+    if any((p or {}).get("source") == "catalogo" for p in prof.values()):
+        notes.append("Cuando Yahoo no responde, el sector y el país salen del catálogo guardado en la app (tomado de Yahoo al generarlo).")
     if any((p or {}).get("source") == "sp500" for p in prof.values()):
-        notes.append("Cuando Yahoo no responde, el sector sale de la tabla del S&P 500 (Wikipedia) y el país se "
-                     "asume Estados Unidos (aproximado).")
+        notes.append("Para algunos activos solo se pudo obtener el sector (tabla del S&P 500 en Wikipedia); su país queda sin clasificar.")
     st.caption(" ".join(notes))
     _render_manual_profiles(w, prof, unclassified)
 

@@ -667,10 +667,21 @@ def fetch_profiles(tickers: tuple) -> dict:
     return res
 
 
+def _catalog_profile(t: str) -> dict | None:
+    """Perfil guardado en el catálogo del repositorio (sector, industria y país de la sede, tomados de Yahoo al generarlo), o None."""
+    try:
+        from pmgr.catalog import profile_of
+        p = profile_of(t)
+    except Exception:
+        return None
+    return p if p and (p.get("sector") or p.get("type")) else None
+
+
 def get_profiles(tickers) -> dict:
     """Perfil por ticker combinando, en este orden: lo que TÚ clasificaste a mano
-    (`manual_profiles`) → Yahoo → sector del S&P 500 (Wikipedia) → ETF conocidos. Nunca lanza.
-    Devuelve {ticker: {..., "source": "manual"|"yahoo"|"sp500"|"conocido"} | None}."""
+    (`manual_profiles`) → Yahoo → ETF conocidos → catálogo guardado en el repositorio → sector del S&P 500 (Wikipedia). Nunca lanza.
+    Si Yahoo respondió pero sin país, el país se completa con el del catálogo. El país nunca se supone por pertenecer al S&P 500.
+    Devuelve {ticker: {..., "source": "manual"|"yahoo"|"conocido"|"catalogo"|"sp500"} | None}."""
     tks = tuple(sorted({str(t).strip().upper() for t in tickers if str(t).strip()}))
     try:
         yh = dict(fetch_profiles(tks))
@@ -682,23 +693,28 @@ def get_profiles(tickers) -> dict:
     for t in tks:
         m = manual.get(t) or {}
         p = yh.get(t)
+        cat = None
         if p and (p.get("sector") or p.get("type")):
             prof = dict(p, source="yahoo")
+            if not prof.get("country") and str(prof.get("type") or "").upper() == "EQUITY":
+                cat = _catalog_profile(t)
+                if cat and cat.get("country"):
+                    prof["country"] = cat["country"]
         else:
-            if sp is None:
-                try:
-                    sp = fetch_sp500_sectors()
-                except Exception:
-                    sp = {}
             if t in _KNOWN_FUNDS:
                 prof = {"name": t, "sector": None, "industry": None, "country": None, "type": "ETF",
                         "category": _KNOWN_FUNDS[t], "source": "conocido"}
-            elif t in sp:
-                # Wikipedia no trae país de la empresa: el S&P 500 es de empresas de EE. UU. (aprox.)
-                prof = {"name": t, "sector": sp[t], "industry": None, "country": "United States",
-                        "type": "EQUITY", "category": None, "source": "sp500"}
+            elif _catalog_profile(t):
+                prof = dict(_catalog_profile(t), source="catalogo")
             else:
-                prof = None
+                if sp is None:
+                    try:
+                        sp = fetch_sp500_sectors()
+                    except Exception:
+                        sp = {}
+                # Wikipedia solo trae el sector: el país NO se supone (hay empresas del S&P 500 con sede fuera de EE. UU.)
+                prof = ({"name": t, "sector": sp[t], "industry": None, "country": None, "type": "EQUITY", "category": None,
+                         "source": "sp500"} if t in sp else None)
         if m.get("sector") or m.get("country"):
             prof = dict(prof or {"name": t, "type": None, "category": None, "industry": None},
                         sector=m.get("sector") or (prof or {}).get("sector"),

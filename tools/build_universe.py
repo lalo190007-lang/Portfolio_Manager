@@ -108,6 +108,62 @@ def _info(t: str) -> dict | None:
     return None
 
 
+# Campos de clasificación que NO deben perderse si Yahoo falla al regenerar (sector, industria, país, capitalización).
+KEEP_FIELDS = ("s", "i", "c", "mc")
+
+
+def carry_previous(meta: dict, prev: dict) -> list[str]:
+    """Si en esta corrida Yahoo no dio un campo (límite de peticiones) pero el catálogo anterior sí lo tenía, se conserva el anterior.
+    Solo rellena huecos: nunca pisa un dato nuevo. Devuelve los tickers que recuperaron algo."""
+    kept = []
+    for t, v in meta.items():
+        old = prev.get(t)
+        if not old:
+            continue
+        got = False
+        for k in KEEP_FIELDS:
+            if not v.get(k) and old.get(k):
+                v[k] = old[k]
+                got = True
+        if got:
+            kept.append(t)
+    return kept
+
+
+def fill_from_info(entry: dict, info: dict | None, fx: float, mx: bool) -> bool:
+    """Completa SOLO lo que falta de una acción con el perfil de Yahoo (país de la sede, sector, industria, capitalización).
+    El país es el que dice Yahoo, no se deduce de la lista (p. ej. STX es Singapur y ACN Irlanda, aunque estén en el S&P 500)."""
+    if not info:
+        return False
+    changed = False
+    for k, yk in (("s", "sector"), ("i", "industry"), ("c", "country")):
+        if not entry.get(k) and info.get(yk):
+            entry[k] = info[yk]
+            changed = True
+    if not entry.get("mc") and info.get("marketCap"):
+        entry["mc"] = float(info["marketCap"]) / (fx if mx else 1.0)
+        changed = True
+    return changed
+
+
+def fill_gaps(meta: dict, fx: float, pause: float = 1.0, rounds: int = 3) -> list[str]:
+    """Reintenta, con pausas, el perfil de las acciones a las que les falta sector, país o capitalización (Yahoo limita las ráfagas, así
+    que el primer intento masivo deja huecos). Devuelve los tickers que siguen incompletos."""
+    def missing(t):
+        v = meta[t]
+        return v["t"] == "EQUITY" and (not v.get("s") or not v.get("c") or not v.get("mc"))
+    for r in range(rounds):
+        todo = [t for t in meta if missing(t)]
+        if not todo:
+            break
+        print(f"  completando perfiles (ronda {r + 1}): {len(todo)}")
+        for t in todo:
+            time.sleep(pause)
+            fill_from_info(meta[t], _info(t), fx, t.endswith(".MX"))
+        pause *= 2
+    return [t for t in meta if missing(t)]
+
+
 def main() -> None:
     today = str(date.today())
     from pmgr.universe import UNIVERSE as BASE
@@ -228,8 +284,19 @@ def main() -> None:
                    "c": i.get("country") or ("Mexico" if mx else None), "t": "ETF" if is_etf else "EQUITY",
                    "cat": (i.get("category") if is_etf else None), "g": cat_g, "m": market,
                    "mc": float(mc) if mc else None, "adv": round(adv[t]), "dy": round(dy[t], 5)}
-    # Las que dejaron de tener perfil quedan con lo mínimo; se avisa si faltan sector en acciones
+    # Yahoo limita las ráfagas: lo que no respondió se recupera del catálogo anterior y luego se reintenta con pausas.
+    path_meta = os.path.join(OUT, "meta.json")
+    try:
+        with open(path_meta, encoding="utf-8") as f:
+            prev = json.load(f).get("tickers", {})
+    except Exception:
+        prev = {}
+    kept = carry_previous(meta, prev)
+    if kept:
+        print("conservados del catálogo anterior (Yahoo no respondió):", len(kept))
+    fill_gaps(meta, fx)
     no_sector = [t for t, v in meta.items() if v["t"] == "EQUITY" and not v["s"]]
+    no_country = sorted(t for t, v in meta.items() if v["t"] == "EQUITY" and not v["c"])
 
     for L in lists.values():
         L["tickers"] = [t for t in L["tickers"] if t in meta]
@@ -243,28 +310,22 @@ def main() -> None:
     print("\nListo.", {k: len(v["tickers"]) for k, v in lists.items()})
     print("Sin datos en Yahoo (descartados):", sorted(no_data))
     print("Acciones sin sector:", no_sector)
+    print("Acciones sin país (saldrán como «Sin clasificar»):", no_country)
 
 
 def repair() -> None:
-    """Reintenta, con pausas, el perfil de las acciones que quedaron sin sector (Yahoo limita ráfagas)."""
+    """Completa, con pausas, lo que falte del perfil de las acciones (sector, país, capitalización) sin tocar lo que ya está."""
     path = os.path.join(OUT, "meta.json")
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
     meta = data["tickers"]
-    todo = [t for t, v in meta.items() if v["t"] == "EQUITY" and not v["s"]]
-    print("sin sector:", len(todo))
-    fixed = 0
-    for t in todo:
-        time.sleep(1.0)
-        i = _info(t)
-        if i and i.get("sector"):
-            meta[t].update({"s": i.get("sector"), "i": i.get("industry"), "c": i.get("country") or meta[t]["c"]})
-            if i.get("marketCap") and not meta[t]["mc"]:
-                meta[t]["mc"] = float(i["marketCap"]) / (data["fx_usdmxn"] if t.endswith(".MX") else 1.0)
-            fixed += 1
+    before = {k: sum(1 for v in meta.values() if v["t"] == "EQUITY" and not v.get(k)) for k in ("s", "c", "mc")}
+    left = fill_gaps(meta, data["fx_usdmxn"])
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
-    print("reparadas:", fixed, "| siguen sin sector:", [t for t in todo if not meta[t]["s"]])
+    after = {k: sum(1 for v in meta.values() if v["t"] == "EQUITY" and not v.get(k)) for k in ("s", "c", "mc")}
+    print("acciones sin sector/país/capitalización antes:", before, "| después:", after)
+    print("siguen incompletas:", left)
 
 
 if __name__ == "__main__":
