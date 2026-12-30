@@ -343,12 +343,15 @@ SCENARIOS = [
 ]
 
 
-def historical_stress(weights: dict, scenario_px: pd.DataFrame, bench: str, betas: dict | None = None) -> dict:
+def historical_stress(weights: dict, scenario_px: pd.DataFrame, bench: str, betas: dict | None = None,
+                       invested: float = 1.0) -> dict:
     """
     Qué habría pasado con ESTOS pesos (constantes) durante un tramo real del mercado.
     · Si el activo ya existía y tiene precios en el tramo, se usan sus rendimientos reales.
     · Si no existía (p. ej. una acción reciente), se estima como beta × rendimiento del benchmark.
     Devuelve rendimiento del tramo, peor caída intermedia y el detalle por activo.
+    `invested` (0–1): la parte del capital que de verdad está invertida; el resto es efectivo sin rendimiento (el rendimiento y la caída
+    del portafolio se miden sobre TODO el capital). Con 1 (por omisión) todo está invertido, como siempre.
     """
     betas = betas or {}
     if scenario_px is None or scenario_px.empty or bench not in scenario_px.columns:
@@ -377,12 +380,12 @@ def historical_stress(weights: dict, scenario_px: pd.DataFrame, bench: str, beta
         daily[t] = r
         detail.append({"Ticker": t, "Peso": weights[t] / wsum, "Método": method, "Rendimiento": tot})
     D = pd.DataFrame(daily)
-    w = np.array([weights[t] / wsum for t in D.columns])
+    w = np.array([weights[t] / wsum for t in D.columns]) * float(min(max(invested, 0.0), 1.0))
     pr = pd.Series(D.values @ w, index=D.index)
     cum = (1 + pr).cumprod()
     out = pd.DataFrame(detail).sort_values("Rendimiento").reset_index(drop=True)
     return {"ok": True, "bench": float(b.iloc[-1] / b.iloc[0] - 1.0), "portfolio": float(cum.iloc[-1] - 1.0),
-            "maxdd": float((cum / cum.cummax() - 1).min()), "detail": out,
+            "maxdd": float((cum / cum.cummax() - 1).min()), "detail": out, "daily": D,
             "days": int(span), "n_proxy": int((out["Método"] != "real").sum())}
 
 

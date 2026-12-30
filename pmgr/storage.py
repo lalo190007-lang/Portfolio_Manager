@@ -409,6 +409,43 @@ _LAST_PF_FILE   = os.path.join(PORTFOLIO_DIR, ".last_portfolio")
 _GIST_LAST_FILE = "last_portfolio.txt"
 
 
+# ── Lo último que se usó en Construir (monto y ajustes principales) ─────────────────
+# Un archivo chico aparte (no es parte de ningún portafolio): al volver a la app el monto, el perfil y los ajustes principales ya están.
+# Mismo esquema que `.last_portfolio`: archivo local y, si hay Gist configurado, también ahí (la nube de Streamlit borra los archivos).
+_BUILDER_PREFS_FILE = os.path.join(PORTFOLIO_DIR, ".builder_prefs.json")
+_GIST_BUILDER_PREFS = "builder_prefs.json"
+
+
+def load_builder_prefs() -> dict:
+    """Lo último que se guardó de Construir, o {} (sin archivo, ilegible o en modo privado: nada se restaura)."""
+    if st.session_state.get("private_mode"):
+        return {}
+    for raw in (_read_credential(_BUILDER_PREFS_FILE), None):
+        if raw is None:
+            f = _gist_get_files().get(_GIST_BUILDER_PREFS) or {}
+            raw = f.get("content") or ""
+        try:
+            data = json.loads(raw) if raw else {}
+            if isinstance(data, dict) and data:
+                return data
+        except Exception:
+            continue
+    return {}
+
+
+def save_builder_prefs(prefs: dict) -> bool:
+    """Guarda lo de Construir. Modo privado = solo lectura: no escribe nada. Nunca lanza error."""
+    if st.session_state.get("private_mode"):
+        return False
+    try:
+        txt = json.dumps(prefs, ensure_ascii=False, sort_keys=True)
+    except Exception:
+        return False
+    _write_credential(_BUILDER_PREFS_FILE, txt)
+    _gist_patch({_GIST_BUILDER_PREFS: {"content": txt}})
+    return True
+
+
 _PERSISTED_KEYS = ("transactions", "target_weights", "benchmark", "thesis", "alerts",
                    "extra_benchmarks", "perf_custom_start", "perf_use_custom", "watchlist",
                    "manual_splits", "manual_profiles", "reb_reminder", "build_settings", "estimate_log")

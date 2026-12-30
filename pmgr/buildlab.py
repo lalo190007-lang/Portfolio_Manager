@@ -293,19 +293,50 @@ def monte_carlo(port_r: pd.Series, mu_annual: float, initial: float, monthly: fl
 # ESTRÉS HISTÓRICO
 # ─────────────────────────────────────────────────────────────
 
-def stress_all(w: dict, fetch, betas: dict, bench: str = STRESS_BENCH) -> list[dict]:
+def stress_all(w: dict, fetch, betas: dict, bench: str = STRESS_BENCH, invested: float = 1.0) -> list[dict]:
     """Corre `insights.historical_stress` en cada crisis de `insights.SCENARIOS` (las mismas de la app).
     `fetch(tickers, inicio, fin)` devuelve precios (en la app: `data.fetch_history`). Un escenario sin datos se
-    reporta como no disponible, sin romper los demás."""
+    reporta como no disponible, sin romper los demás. `invested` = parte del capital realmente invertida (el resto es efectivo sin
+    rendimiento); los pesos `w` son los de lo invertido."""
     out = []
     tks = [t for t, v in w.items() if v > 0]
     for name, a, b in SCENARIOS:
         try:
             px = fetch(tks + [bench], a, b)
-            r = historical_stress(w, px, bench, betas)
+            r = historical_stress(w, px, bench, betas, invested=invested)
         except Exception as e:
             r = {"ok": False, "reason": f"No se pudo descargar ({str(e)[:80]})"}
         out.append({"name": name, "start": a, "end": b, **r})
+    return out
+
+
+def stress_reweight(rows: list[dict], w: dict, invested: float = 1.0, cost: float = 0.0) -> list[dict]:
+    """Las mismas crisis (`stress_all`) pero con los pesos de lo que de verdad se compra, sin volver a descargar nada: usa los rendimientos
+    diarios por activo que guardó cada crisis. `w` = pesos de lo invertido (suman 1), `invested` = parte del capital invertida, `cost` =
+    parte que se va en comisiones; el resto es efectivo sin rendimiento. Rendimiento y caída se miden sobre TODO el capital.
+    Una crisis guardada sin los diarios (resultado de una versión anterior) se devuelve tal cual, marcada con `reweighted=False`."""
+    out = []
+    f = float(min(max(invested, 0.0), 1.0))
+    cash = max(1.0 - f - max(cost, 0.0), 0.0)
+    for r in rows:
+        D = r.get("daily") if r.get("ok") else None
+        if D is None or not isinstance(D, pd.DataFrame):
+            out.append({**r, "reweighted": False})
+            continue
+        cols = [t for t in D.columns if w.get(t, 0.0) > 0]
+        tot = sum(w[t] for t in cols)
+        if not cols or tot <= 0:
+            out.append({**r, "reweighted": False})
+            continue
+        wv = np.array([w[t] / tot for t in cols])
+        pr = pd.Series(D[cols].values @ wv, index=D.index)
+        cum = (1 + pr).cumprod()
+        value = f * cum + cash                      # base: el capital completo = 1 (las comisiones ya salieron)
+        start = 1.0 - max(cost, 0.0)
+        end_ret = float(value.iloc[-1] - 1.0)
+        arr = np.concatenate([[start], value.values])
+        dd = float((arr / np.maximum.accumulate(arr) - 1.0).min())
+        out.append({**r, "portfolio": end_ret, "maxdd": dd, "reweighted": True})
     return out
 
 

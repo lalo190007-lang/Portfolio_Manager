@@ -178,6 +178,19 @@ def asset_estimates(res: dict, settings: dict, tickers: list[str] | None = None)
                              failed=inp["failed"], today=_today_mx())
 
 
+def _real_vol(res: dict, w: dict) -> float | None:
+    """Volatilidad anual de lo que se compra de verdad (pesos reales) con la covarianza de la construcción."""
+    try:
+        chosen = list(res["chosen"])
+        v = np.array([float(w.get(t, 0.0)) for t in chosen])
+        if v.sum() <= 0:
+            return None
+        v = v / v.sum()
+        return float(np.sqrt(max(v @ np.asarray(res["cov"]) @ v, 0.0)))
+    except Exception:
+        return None
+
+
 def portfolio_view(res: dict, settings: dict | None = None) -> dict | None:
     """{ests, port, fx, cap, cap_user} o None si no se pudo calcular (la página sigue con el histórico)."""
     try:
@@ -186,8 +199,18 @@ def portfolio_view(res: dict, settings: dict | None = None) -> dict | None:
         if not ests:
             return None
         cap, mine = capital_mxn(res)
-        port = estimates.portfolio_estimate(res["weights"], ests, float(res["stats"][1]), cap)
-        return {"ests": ests, "port": port, "fx": fx_info(s, res["cfg"]["cetes"]), "cap": cap, "cap_user": mine, "settings": s}
+        # Con monto: lo que de verdad se compra (pesos reales, el sobrante como efectivo sin rendimiento y las comisiones como costo);
+        # sin monto o sin lista de compra: los pesos teóricos y todo invertido.
+        rp = res.get("real_plan") if mine else None
+        if rp and rp.get("weights"):
+            vol = _real_vol(res, rp["weights"])
+            port = estimates.portfolio_estimate(rp["weights"], ests, vol if vol is not None else float(res["stats"][1]), cap,
+                                                invested=rp["invested"], cost=rp["cost"])
+        else:
+            rp = None
+            port = estimates.portfolio_estimate(res["weights"], ests, float(res["stats"][1]), cap)
+        return {"ests": ests, "port": port, "fx": fx_info(s, res["cfg"]["cetes"]), "cap": cap, "cap_user": mine, "settings": s,
+                "real": rp}
     except Exception:
         return None
 

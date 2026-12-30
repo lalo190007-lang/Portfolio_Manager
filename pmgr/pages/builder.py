@@ -46,7 +46,9 @@ from pmgr.storage import (
     _load_banxico_token,
     apply_portfolio_data,
     list_portfolios,
+    load_builder_prefs,
     load_portfolio,
+    save_builder_prefs,
     save_built_portfolio,
 )
 from pmgr.theme import (
@@ -74,7 +76,9 @@ from pmgr.theme import (
     section,
     show_chart,
 )
+from pmgr.buildcore import LEFTOVER_MAX, min_capital_for_fit
 from pmgr.universe import (
+    FRACTIONAL_USD,
     GBM_RULE,
     MARKET_LABELS,
     MARKETS,
@@ -206,9 +210,80 @@ def _reset_adv() -> None:
         _apply_profile()
 
 
+# Lo que se recuerda para la próxima vez (monto, perfil y ajustes principales): clave → comprobación del valor guardado. Un valor que no pase
+# se ignora (nunca se pone en un control algo que el control no acepte). Los filtros, listas y supuestos de estimación no se recuerdan.
+def _is_num(v, lo: float, hi: float) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and bool(np.isfinite(v)) and lo <= v <= hi
+
+
+_FLOAT_PREFS = frozenset({"bld_capital_mxn", "bld_capital_usd", *_FEE_DEFAULTS})
+
+
+def _pref_checks() -> dict:
+    chk = {"bld_cap_ccy": lambda v: v in ("MXN", "USD"),
+           "bld_capital_mxn": lambda v: _is_num(v, 0, 1e12), "bld_capital_usd": lambda v: _is_num(v, 0, 1e12),
+           "bld_whole": lambda v: isinstance(v, bool),
+           "bld_profile": lambda v: v is None or v in _RISK_PROFILES,
+           "bld_max_assets": lambda v: isinstance(v, int) and not isinstance(v, bool) and 5 <= v <= 40,
+           "bld_max_w": lambda v: isinstance(v, int) and not isinstance(v, bool) and 5 <= v <= 50,
+           "bld_years": lambda v: isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= 10,
+           "bld_strategy": lambda v: v in STRATEGIES}
+    chk.update({f"bld_alloc_{m}": (lambda v: isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 100) for m in MARKETS})
+    rng = {"pct": (0, 5), "min": (0, 1e9), "fixed": (0, 1e9), "iva": (0, 30)}
+    for k in _FEE_DEFAULTS:
+        lo, hi = rng.get(k.rsplit("_", 1)[-1], (0.1, 20))
+        chk[k] = (lambda lo, hi: lambda v: _is_num(v, lo, hi))(lo, hi)
+    return chk
+
+
+def _pref_defaults() -> dict:
+    """Valor de inicio de cada control que se recuerda (para distinguir «sin tocar» de «ya cambiado en esta sesión»)."""
+    return {**_ADV_DEFAULTS, "bld_cap_ccy": "MXN", "bld_whole": True, "bld_capital_mxn": 0.0, "bld_capital_usd": 0.0,
+            "bld_profile": "Balanceado", **{f"bld_alloc_{m}": int(PROFILES["Balanceado"][m]) for m in MARKETS}}
+
+
+def _prefs_from_state() -> dict:
+    ss = st.session_state
+    return {k: (ss[k].item() if isinstance(ss[k], np.generic) else ss[k]) for k in _pref_checks() if k in ss}
+
+
+def _restore_prefs() -> None:
+    """Una vez por sesión: recupera lo último que se usó (monto, perfil, ajustes principales). Sin archivo, en modo privado o con un valor
+    inválido no hace nada. Va antes de los valores de inicio, así que solo llena lo que aún no existe en la sesión."""
+    ss = st.session_state
+    if ss.get("_bld_prefs_loaded"):
+        return
+    ss["_bld_prefs_loaded"] = True
+    try:
+        data = load_builder_prefs()
+    except Exception:
+        data = {}
+    base = _pref_defaults()
+    for k, ok in _pref_checks().items():
+        # Solo se llena lo que nadie ha tocado: la app arranca con los valores de inicio ya puestos en la sesión, y esos sí se reemplazan
+        if k in data and (k not in ss or _same(ss[k], base.get(k))):
+            try:
+                if ok(data[k]):
+                    ss[k] = float(data[k]) if k in _FLOAT_PREFS else data[k]          # los controles numéricos de montos esperan decimales
+            except Exception:
+                pass
+
+
+def _remember_prefs() -> None:
+    """Guarda lo de Construir si cambió desde la última vez (nunca en modo privado)."""
+    ss = st.session_state
+    if ss.get("private_mode"):
+        return
+    now = _prefs_from_state()
+    if now and now != ss.get("_bld_prefs_saved"):
+        if save_builder_prefs(now):
+            ss["_bld_prefs_saved"] = now
+
+
 def _init_state() -> None:
     be.init_state()
     ss = st.session_state
+    _restore_prefs()
     if ss.get("bld_profile") not in _RISK_PROFILES:       # «Personalizado» (o un valor viejo) = ningún perfil elegido
         ss["bld_profile"] = None if "bld_profile" in ss else "Balanceado"
     for m in MARKETS:
@@ -257,6 +332,24 @@ def _universe_selection() -> tuple[list[str], dict[str, str]]:
 # CONSTRUCCIÓN
 # ─────────────────────────────────────────────────────────────
 
+def _capital_notes(core: dict, px: pd.DataFrame, fx_last: float, mkt: dict, cfg: dict, notes: list) -> None:
+    """Si con este monto no se logró (sobrar ≤ 5 % y cumplir los límites con títulos enteros en México), lo dice: por qué y desde qué monto."""
+    cp = core.get("cap_plan")
+    if not cp or cp.get("ok") or cp.get("left_pct") is None:
+        return
+    cap = cp["cap_mxn"]
+    start = max(cap, 1000.0)
+    need = min_capital_for_fit(core["weights"], px.ffill().iloc[-1], fx_last, mkt, core["limits"], cfg["max_w"], start,
+                               whole=bool(cfg.get("whole_mx", True)), fees=cfg.get("fees"))
+    why = ("no se cumplen los límites por mercado: " + "; ".join(cp["rmsgs"])) if cp["rmsgs"] else \
+          f"sobraría el {cp['left_pct']:.1%} (más del {LEFTOVER_MAX:.0%}): algún título de la BMV cuesta demasiado para el peso que le toca"
+    msg = (f"Con {_fmt_money(cap, 'MXN')} no se logró comprar con títulos enteros en México y sobrar menos del {LEFTOVER_MAX:.0%} cumpliendo "
+           f"todos los límites: {why}. ")
+    msg += (f"Con estos pesos se logra a partir de aproximadamente **{_fmt_money(need, 'MXN')}**." if need else
+            "Con estos pesos no se logra ni subiendo mucho el monto; prueba con menos activos, otro peso máximo o apaga «Títulos enteros en México».")
+    notes.append(msg.replace("$", "\\$"))
+
+
 def _build(cfg: dict, progress=None) -> dict:
     """Descarga, selecciona, optimiza y comprueba. Devuelve un diccionario con el resultado o con `error`.
     `progress(hechos, total, texto)` es opcional (barra de avance de la descarga por lotes)."""
@@ -281,10 +374,17 @@ def _build(cfg: dict, progress=None) -> dict:
         if buildlab.STRESS_BENCH in px_all.columns else None
     sector_of, country_of, dy_of = labels_for(tickers, "sector"), labels_for(tickers, "country"), dividend_of(tickers)
 
+    fx_last = float(fx_hist.iloc[-1])
+    # El monto manda: se pasa en pesos al armado (cuántos activos caben, cuáles se pueden comprar). Sin monto, todo igual que siempre.
+    cap_typed = float(cfg.get("capital") or 0.0)
+    cfg = {**cfg, "capital_mxn": cap_typed if cfg.get("capital_ccy", "MXN") == "MXN" else cap_typed * fx_last}
     core = run_pipeline(px, cfg, mkt, bench_r, sector_of, dy_of, unavailable=gone, fx=fx_hist)
     if "error" in core:
         return core
+    if core.get("cap_fit") is not None:
+        cfg = {**cfg, "cap_fit": core["cap_fit"]}            # el mismo ajuste para estimaciones, prueba fuera de muestra y otras estrategias
     notes = core["notes"]
+    _capital_notes(core, px, fx_last, mkt, cfg, notes)
     for t, why in core["unavailable"].items():
         if t in GBM_RULE and cfg["gbm_enabled"]:
             notes.append(f"**{t}** (fondo GBM) no tiene datos suficientes en Yahoo ({why}): su retorno declarado "
@@ -311,7 +411,7 @@ def _build(cfg: dict, progress=None) -> dict:
                                         mu_overrides=(core.get("mu_over") or core["overrides"]) or None, extra_limits=core["extra"])
     return {
         **core, **est_extra, "lab": lab, "frontier": frontier, "universe_used": list(chosen),
-        "corr": rets[[t for t in chosen if t in w]].corr(), "mkt": mkt, "cfg": cfg, "fx_last": float(fx_hist.iloc[-1]),
+        "corr": rets[[t for t in chosen if t in w]].corr(), "mkt": mkt, "cfg": cfg, "fx_last": fx_last,
         "built_at": str(_today_mx()), "bench": bench, "bench_r": bench_r, "spy_r": spy_r, "px": px,
         "sector_of": sector_of, "country_of": country_of, "dy_of": dy_of, "dl_failed": failed_dl, "fx": fx_hist,
     }
@@ -331,7 +431,10 @@ _RESULT_KEYS = frozenset({"weights", "stats", "rets", "chosen", "limits", "front
 _CFG_LABELS = {"alloc": "% por mercado", "max_assets": "máximo de activos", "max_w": "peso máximo por activo",
                "strategy": "estrategia", "years": "historial", "cetes": "CETES", "gbm_enabled": "regla GBM",
                "n_clusters": "grupos", "max_cluster_w": "peso máximo por grupo", "bench": "benchmark", "extra": "ajustes de límites",
-               "stable": "estabilizar", "est_on": "usar estimaciones para elegir", "est_cfg": "supuestos de la estimación"}
+               "stable": "estabilizar", "est_on": "usar estimaciones para elegir", "est_cfg": "supuestos de la estimación",
+               "capital": "monto a invertir", "capital_ccy": "moneda del monto", "whole_mx": "títulos enteros en México",
+               "fees": "comisiones"}
+_CFG_NEW = frozenset({"capital", "capital_ccy", "whole_mx", "fees"})       # resultados de versiones anteriores no los traen: no cuentan como cambio
 
 
 def _cfg_changes(built: dict, now: dict) -> list[str]:
@@ -340,6 +443,8 @@ def _cfg_changes(built: dict, now: dict) -> list[str]:
     if set(built.get("tickers", [])) != set(now.get("tickers", [])):
         out.append("universo")
     for k, label in _CFG_LABELS.items():
+        if k in _CFG_NEW and k not in built:
+            continue
         a, b = built.get(k), now.get(k)
         if k == "cetes":
             same = abs(float(a) - float(b)) < 1e-9
@@ -452,6 +557,12 @@ def _weights_table(res: dict, pv: dict | None = None) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def _typed_capital() -> float:
+    """El monto del Paso 1 tal como se escribió (en la moneda elegida), sin convertir."""
+    ss = st.session_state
+    return float(ss.get("bld_capital_mxn" if ss.get("bld_cap_ccy", "MXN") == "MXN" else "bld_capital_usd") or 0.0)
+
+
 def _capital(fx_fallback: float | None = None) -> dict:
     """Lo que se va a invertir (Paso 1): en su moneda, en pesos y en dólares, al tipo de cambio vigente (`fx_fallback` si Yahoo falla ahora)."""
     ss = st.session_state
@@ -476,7 +587,7 @@ def _buy_plan(res: dict) -> dict:
     fx, cap_usd, cap_mxn = cp["fx"], cp["cap_usd"], cp["cap_mxn"]
     prices = fetch_live_prices(tuple(sorted(res["weights"])))
     bl = buy_list(res["weights"], prices, cap_usd, fx, res["mkt"], whole_shares=whole, fees=fees_cfg if use_fees else None,
-                  limits=res["limits"], max_w=res["cfg"]["max_w"])
+                  limits=res["limits"], max_w=res["cfg"]["max_w"], fractional_usd=FRACTIONAL_USD)
     plan.update(whole=whole, use_fees=use_fees)
     if bl.empty:
         return {**plan, "status": "empty"}
@@ -500,21 +611,33 @@ def _buy_plan(res: dict) -> dict:
     hint = ""
     if rmsgs and whole:
         mc = min_capital_for_limits(res["weights"], prices, fx, res["mkt"], res["limits"], res["cfg"]["max_w"],
-                                    fees=fees_cfg if use_fees else None, start_usd=max(cap_usd, 1.0))
-        hint = (f"Con títulos enteros los límites se cumplen a partir de aproximadamente **{_fmt_money(mc * fx, 'MXN')}** "
+                                    fees=fees_cfg if use_fees else None, start_usd=max(cap_usd, 1.0), fractional_usd=FRACTIONAL_USD)
+        hint = (f"Con títulos enteros en México los límites se cumplen a partir de aproximadamente **{_fmt_money(mc * fx, 'MXN')}** "
                 f"(≈ {_fmt_money(mc, 'USD')}). " if mc else
-                "Con títulos enteros no se cumplen los límites ni subiendo mucho el capital (algún activo cuesta demasiado "
+                "Con títulos enteros en México no se cumplen los límites ni subiendo mucho el capital (algún activo cuesta demasiado "
                 "para su peso). ")
     return {**plan, "ok": ok, "spent_usd": spent_usd, "spent_mxn": spent_mxn, "fee_usd": fee_usd, "fee_mxn": fee_mxn,
             "left_mxn": max(cap_mxn - spent_mxn, 0.0), "left_usd": max(cap_usd - spent_usd, 0.0), "rw": rw, "rmsgs": rmsgs,
-            "hint": hint, "n_buy": int((ok["Títulos"] > 0).sum())}
+            "hint": hint, "n_buy": int((ok["Títulos"] > 0).sum()), "invested_mxn": float(ok["Monto MXN"].sum()),
+            "left_pct": max(cap_mxn - spent_mxn, 0.0) / cap_mxn}
+
+
+def _real_plan(plan: dict) -> dict | None:
+    """Lo que de verdad se compra, para las tarjetas: pesos reales (de lo invertido), qué parte del capital se invierte y qué parte se
+    va en comisiones; el sobrante es efectivo sin rendimiento. None si no hay lista de compra (sin monto, sin precios…)."""
+    if plan.get("status") != "ok" or not plan.get("rw") or not plan["cp"].get("cap_mxn"):
+        return None
+    cap = float(plan["cp"]["cap_mxn"])
+    return {"weights": dict(plan["rw"]), "invested": min(plan["invested_mxn"] / cap, 1.0), "cost": plan["fee_mxn"] / cap,
+            "left": plan["left_mxn"] / cap}
 
 
 def _render_buy_list(res: dict, plan: dict) -> None:
     section("LISTA DE COMPRA")
-    st.toggle("Solo títulos enteros", key="bld_whole",
-              help="Redondea hacia abajo a títulos completos (lo habitual en la BMV). "
-                   "Apagado permite fracciones, como en brokers de EE. UU. con acciones fraccionadas.")
+    st.toggle("Títulos enteros en México", key="bld_whole",
+              help="Lo que cotiza en pesos (BMV: acciones, FIBRAs, fondos GBM) se compra en títulos completos. Lo de EE. UU. y cripto se compra "
+                   "por monto, con fracciones (tu broker las permite). Apagado, también lo mexicano se compra fraccionado. "
+                   "Si lo cambias después de construir, vuelve a construir para que se reelijan los activos.")
     cp, status = plan["cp"], plan["status"]
     if status == "nofx":
         st.error("No hay tipo de cambio USD/MXN disponible para convertir el capital. Intenta de nuevo en unos minutos.")
@@ -550,8 +673,8 @@ def _render_buy_list(res: dict, plan: dict) -> None:
         st.warning("⚠️ **Con este capital NO es posible cumplir todos tus límites**" +
                    (" (ya se repartió el sobrante hacia los activos más por debajo de su peso, sin pasar el capital ni los topes)"
                     if whole else "") + ":\n- " + "\n- ".join(rmsgs).replace("$", "\\$") +
-                   "\n\n" + plan["hint"].replace("$", "\\$") + "Sube el capital, apaga «Solo títulos enteros» si tu broker permite "
-                   "fracciones, o acepta la diferencia.")
+                   "\n\n" + plan["hint"].replace("$", "\\$") + "Sube el capital, apaga «Títulos enteros en México» si tu broker permite "
+                   "fracciones de la BMV, o acepta la diferencia.")
     elif rw:
         st.caption("✅ Los pesos reales de esta lista, ya redondeados, cumplen los límites por mercado y el peso máximo por activo.")
     if use_fees:
@@ -564,7 +687,7 @@ def _render_buy_list(res: dict, plan: dict) -> None:
         "Peso real": ok["Ticker"].map(lambda t: f"{rw.get(t, 0.0):.1%}"),
         "Moneda": ok["Moneda"],
         "Precio": [_fmt_money(p, c) for p, c in zip(ok["Precio"], ok["Moneda"])],
-        "Títulos": ok["Títulos"].map(lambda v: f"{v:,.0f}" if whole else f"{v:,.4f}"),
+        "Títulos": [f"{v:,.0f}" if (whole and c == "MXN") or float(v).is_integer() else f"{v:,.4f}" for v, c in zip(ok["Títulos"], ok["Moneda"])],
         "Monto (su moneda)": [_fmt_money(a, c) for a, c in zip(ok["Monto"], ok["Moneda"])],
         "Monto USD": ok["Monto USD"].map(lambda v: f"${v:,.2f}"),
         "Monto MXN": ok["Monto MXN"].map(lambda v: f"MX${v:,.2f}"),
@@ -727,7 +850,13 @@ def _plan_sentence(res: dict, plan: dict) -> str:
 
 
 def _worst_crisis(res: dict) -> dict | None:
-    ok = [r for r in ((res.get("lab") or {}).get("stress") or []) if r.get("ok")]
+    """La peor crisis histórica. Con lista de compra se mide con lo que de verdad se compra (pesos reales y el sobrante como efectivo
+    sin rendimiento); sin ella, con los pesos teóricos."""
+    rows = (res.get("lab") or {}).get("stress") or []
+    rp = res.get("real_plan")
+    if rp and rp.get("weights"):
+        rows = buildlab.stress_reweight(rows, rp["weights"], rp["invested"], rp["cost"])
+    ok = [r for r in rows if r.get("ok")]
     return min(ok, key=lambda r: r["portfolio"]) if ok else None
 
 
@@ -738,6 +867,9 @@ def _render_cards(res: dict, pv: dict | None) -> None:
         p = pv["port"]
         money = p.get("money") or {}
         with_cap = f"con {be._mxn(pv['cap'])}" if pv["cap_user"] else f"por cada {be._mxn(pv['cap'])}"
+        inv = (pv.get("real") or {}).get("invested")
+        if inv is not None and inv < 0.995:
+            with_cap += f" (se invierte {inv:.0%})"
         with c[0]:
             kpi_card("Esperado a 12 meses", be._pct(p["mu"]), f"{be._mxn(money['mu'])} {with_cap}" if money else "por análisis · en pesos",
                      accent=C_GREEN if p["mu"] > 0 else C_RED)
@@ -756,10 +888,14 @@ def _render_cards(res: dict, pv: dict | None) -> None:
                      accent=C_RED if w["portfolio"] < 0 else C_GREEN)
         else:
             kpi_card("Peor crisis", "—", "no se pudo calcular (ver Riesgo → Estrés)", accent=C_MUTED)
-    st.caption("Escenarios con supuestos, no pronósticos.",
+    real = res.get("real_plan")
+    st.caption("Escenarios con supuestos, no pronósticos." + (" Calculados sobre lo que de verdad compras (pesos reales de la lista de "
+                                                               "compra; el sobrante cuenta como efectivo sin rendimiento)." if real else ""),
                help="Esperado y año malo: estimación por análisis a 12 meses, en pesos (año malo = 1 de cada 10 años sale peor que eso). "
                     "Peor crisis: lo que habría pasado con estos pesos en la peor de las crisis históricas que usa la app, medido en "
-                    "dólares; se calcula al construir.")
+                    "dólares; se calcula al construir." + (" Con monto, todo se mide sobre lo que realmente se compra: los pesos reales "
+                                                           "tras redondear a títulos, el sobrante como efectivo que no rinde y las "
+                                                           "comisiones como costo." if real else ""))
 
 
 def _render_build_notes(res: dict) -> None:
@@ -823,8 +959,9 @@ def _render_result(res: dict) -> None:
         if res.get("extra_violations"):
             st.warning("No se pudieron cumplir todos tus ajustes (probablemente se contradicen entre sí o con los límites por mercado):\n- "
                        + "\n- ".join(res["extra_violations"]) + "\n\nEl resultado es lo más cercano posible; revisa los ajustes si no te sirve.")
-    pv = be.portfolio_view(res)
     plan = _buy_plan(res)
+    res["real_plan"] = _real_plan(plan)          # lo que se compra de verdad: las tarjetas y el análisis lo usan (None sin monto o sin precios)
+    pv = be.portfolio_view(res)
     with c_head:
         section("RESULTADO")
         st.markdown(_plan_sentence(res, plan))
@@ -972,7 +1109,8 @@ def _advanced_ui(cetes: float, cetes_real: float | None, cetes_date: str) -> dic
         r1, r2, r3 = st.columns(3, gap="large")
         with r1:
             max_assets = st.slider("Máximo de activos", 5, 40, key="bld_max_assets",
-                                   help="Se reparten entre los mercados en proporción a su peso (mínimo 1 por mercado).")
+                                   help="Es el tope: si tu monto es chico se arman menos activos (cada posición debe pesar al menos "
+                                        "MX\\$1,000). Se reparten entre los mercados en proporción a su peso (mínimo 1 por mercado).")
             max_w = st.slider("Peso máximo por activo (%)", 5, 50, key="bld_max_w") / 100
             min_w = st.slider("Peso mínimo por activo (%)", 0.0, 10.0, step=0.5, key="bld_min_w",
                               help="Cada activo elegido recibe al menos este peso (0 = sin mínimo).")
@@ -1026,7 +1164,9 @@ def _step_capital() -> None:
     with c_amt:
         st.number_input(f"Monto a invertir ({ccy})", min_value=0.0, step=1000.0 if ccy == "MXN" else 100.0,
                         format="%.0f" if ccy == "MXN" else "%.2f", key="bld_capital_mxn" if ccy == "MXN" else "bld_capital_usd",
-                        help="Con este monto se arma la lista de compra, se elige cuántos activos caben y se simula el Monte Carlo.")
+                        help="Con este monto se elige cuántos activos caben (cada posición debe pesar al menos MX\\$1,000), se descartan los "
+                             "títulos de la BMV que no alcanzan para su lugar, se arma la lista de compra y se simula el Monte Carlo. "
+                             "Si lo cambias después de construir, vuelve a construir para que se reelijan los activos.")
     cp = _capital()
     if cp["cap"] > 0:
         if cp["fx"]:
@@ -1095,12 +1235,14 @@ def tab_builder() -> None:
                           help="Devuelve todos los ajustes avanzados a su valor de inicio (no toca el monto ni el perfil).")
         if not adv["ok_total"]:
             st.caption("Los % por mercado deben sumar 100 % (Ajustes avanzados → Mercados).")
+    _remember_prefs()
     prof = ss.get("bld_profile") or "Personalizado"
     cfg_now = dict(tickers=tickers, mkt=mkt, alloc=alloc, max_assets=adv["max_assets"], max_w=adv["max_w"],
                    strategy=adv["strategy"], years=adv["years"], cetes=float(cetes), cetes_source=cetes_src,
                    gbm_enabled=_GBM_ON, gbm_rule=dict(GBM_RULE), n_clusters=_N_CLUSTERS,
                    max_cluster_w=_MAX_CLUSTER_W, profile=prof, bench=adv["bench"], extra=adv["extra"], stable=_STABLE,
-                   est_on=adv["est_on"], est_cfg=adv["est_cfg"])
+                   est_on=adv["est_on"], est_cfg=adv["est_cfg"], capital=_typed_capital(), capital_ccy=ss.get("bld_cap_ccy", "MXN"),
+                   whole_mx=bool(ss.get("bld_whole", True)), fees=(lambda f: f if fees_mod.active(f) else None)(_fees_from_state()))
     # Todo lo que aparece debajo vive en UN contenedor fijo. Durante la construcción ahí va la barra de avance (en lugar del resultado
     # anterior, que de todos modos se va a reemplazar) y al terminar se vuelve a correr la página para dibujar el resultado: sin
     # `st.empty()` ni elementos que aparezcan y desaparezcan, para que el navegador no remonte el resultado ni cierre «Ver análisis».

@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 
 from pmgr import buildlab, estimates
+from pmgr.config import quote_ccy
 from pmgr.optimizer import (
     _portfolio_stats,
     _robust_cov,
@@ -18,13 +19,17 @@ from pmgr.optimizer import (
     optimize_to_target_weights,
 )
 from pmgr.universe import (
+    FRACTIONAL_USD,
     check_limits_feasible,
     fixed_return_overrides,
     limit_violations,
     market_limits,
     native_prices,
     returns_from_prices,
+    prices_from_px,
     select_best,
+    simulate_plan,
+    slots_per_market,
     stale_assets,
 )
 
@@ -150,9 +155,9 @@ def stability_report(w: dict, scen_w: list[dict], sel_freq: dict | None = None) 
             "sel_overall": float(np.mean(sel)) if sel else None}
 
 
-def run_pipeline(px: pd.DataFrame, cfg: dict, mkt: dict, bench_r: pd.Series | None, sector_of: dict, dy_of: dict,
-                 strategy: str | None = None, unavailable: dict | None = None, fx: pd.Series | None = None,
-                 est: dict | None = None) -> dict:
+def _run_core(px: pd.DataFrame, cfg: dict, mkt: dict, bench_r: pd.Series | None, sector_of: dict, dy_of: dict,
+              strategy: str | None = None, unavailable: dict | None = None, fx: pd.Series | None = None,
+              est: dict | None = None) -> dict:
     """px: precios en pesos del universo (solo columnas del universo). Devuelve el resultado o {"error": ...}.
     `fx` (USD/MXN) permite detectar los activos que casi no cotizan; sin él ese filtro no se aplica.
     `est` (opcional) = {"mu": {ticker: retorno esperado en pesos}, "bonus": Series de puntos, "pool": {tickers}}: elige entre
@@ -264,6 +269,148 @@ def run_pipeline(px: pd.DataFrame, cfg: dict, mkt: dict, bench_r: pd.Series | No
         "scores": sel["scores"], "strategy": strategy,
         "stability": stability_report(w, o.get("scen_w", []), sel.get("sel_freq")) if stable else {},
     }
+
+
+# ─────────────────────────────────────────────────────────────
+# EL MONTO MANDA: cuántos activos caben y cuáles se pueden comprar
+# ─────────────────────────────────────────────────────────────
+# Con un monto chico, 12 posiciones pesan muy poco cada una y un título de la BMV puede costar más que lo que le toca a su
+# lugar en el portafolio (la BMV se compra en títulos completos; EE. UU. se compra por monto: el broker permite fracciones).
+# Con `cfg["capital_mxn"] > 0`:
+#  1. el máximo de activos baja a lo que cabe: cada posición debería pesar al menos MIN_POSITION_MXN (sin bajar de lo que los
+#     límites por mercado necesitan);
+#  2. los activos en pesos cuyo título cuesta más que una fracción FIT del presupuesto de un lugar de su mercado (nunca más que
+#     el peso máximo por activo × monto) no compiten;
+#  3. se arma la lista de compra con los precios del último dato y se exige que sobre ≤ LEFTOVER_MAX y se cumplan los límites;
+#     si no, se prueba con un FIT más estricto. Si ninguno lo logra se queda el que mejor quedó y se explica por qué.
+# Sin monto (0) nada de esto aplica y el resultado es el de siempre.
+
+MIN_POSITION_MXN = 1000.0
+LEFTOVER_MAX = 0.05
+FIT_STEPS = (1.0, 0.5, 0.25)
+
+
+def _available_by_market(px: pd.DataFrame, mkt: dict, min_obs: int = 120) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for c in px.columns:
+        if int(px[c].notna().sum()) >= min_obs:
+            out[mkt.get(c, "")] = out.get(mkt.get(c, ""), 0) + 1
+    return out
+
+
+def effective_max_assets(cfg: dict, px: pd.DataFrame, mkt: dict, cap_mxn: float) -> int:
+    """Máximo de activos que caben en `cap_mxn` (posiciones de al menos MIN_POSITION_MXN), nunca menos de lo que necesitan los
+    límites por mercado ni más de lo que el usuario puso."""
+    top = int(cfg["max_assets"])
+    eff = max(1, min(top, int(cap_mxn // MIN_POSITION_MXN)))
+    avail = _available_by_market(px, mkt)
+    for n in range(eff, top + 1):
+        if not slots_per_market(cfg["alloc"], n, avail, cfg["max_w"])[1]:
+            return n
+    return top
+
+
+def unaffordable_titles(px: pd.DataFrame, cfg: dict, mkt: dict, cap_mxn: float, fit: float, n_max: int,
+                        fixed: set) -> tuple[set, dict]:
+    """Activos en pesos que no compiten: su título cuesta más que `fit` × el presupuesto de un lugar de su mercado (o más que el peso
+    máximo por activo × monto). Cada mercado conserva al menos los activos que necesita para llenar sus lugares."""
+    avail = _available_by_market(px, mkt)
+    n_by, msgs = slots_per_market(cfg["alloc"], n_max, avail, cfg["max_w"])
+    if msgs:
+        return set(), {}
+    last = px.ffill().iloc[-1]
+    caps: dict[str, float] = {}
+    excl: set = set()
+    for m, n in n_by.items():
+        pct = float(cfg["alloc"].get(m) or 0.0)
+        cap_m = min(fit * cap_mxn * pct / 100.0 / max(n, 1), cfg["max_w"] * cap_mxn)
+        cands = [t for t in px.columns if mkt.get(t) == m and quote_ccy(t) == "MXN" and t not in fixed]
+        if not cands:
+            continue
+        caps[m] = cap_m
+        bad = [t for t in cands if np.isfinite(last.get(t, np.nan)) and float(last[t]) > cap_m]
+        keep_n = sum(1 for t in px.columns if mkt.get(t) == m) - len(bad)
+        if keep_n < n:           # no se puede dejar al mercado sin candidatos: se rescatan los más baratos
+            bad = sorted(bad, key=lambda t: float(last[t]))[max(0, n - keep_n):]
+        excl |= set(bad)
+    return excl, caps
+
+
+def min_capital_for_fit(weights: dict, px_last: pd.Series, fx_last: float, mkt: dict, limits: dict, max_w: float, start_mxn: float,
+                        whole: bool = True, fees: dict | None = None, leftover_max: float = LEFTOVER_MAX, step: float = 1.15,
+                        max_steps: int = 40) -> float | None:
+    """Monto mínimo (en pesos, a partir de `start_mxn`) con el que ESTOS pesos se pueden comprar cumpliendo los límites y sobrando
+    ≤ `leftover_max`; None si ni subiendo mucho el monto se logra (un título cuesta demasiado para su peso)."""
+    prices = prices_from_px(px_last, fx_last, list(weights))
+    cap = max(float(start_mxn), 500.0)
+    for _ in range(max_steps):
+        sim = simulate_plan(weights, prices, cap, fx_last, mkt, limits, max_w, whole=whole, fractional_usd=FRACTIONAL_USD, fees=fees)
+        if not sim["rmsgs"] and sim["left_pct"] <= leftover_max and sim["n_buy"] == len(weights):
+            return cap
+        cap *= step
+    return None
+
+
+def run_pipeline(px: pd.DataFrame, cfg: dict, mkt: dict, bench_r: pd.Series | None, sector_of: dict, dy_of: dict,
+                 strategy: str | None = None, unavailable: dict | None = None, fx: pd.Series | None = None,
+                 est: dict | None = None) -> dict:
+    """Elige, optimiza y comprueba (ver `_run_core`). Con `cfg["capital_mxn"] > 0` primero ajusta el máximo de activos y los candidatos
+    al monto (ver arriba); `cfg["cap_fit"]` fija la regla ya decidida (prueba fuera de muestra, otras estrategias, estimaciones: el mismo método
+    que el resultado principal, sin volver a buscarla)."""
+    cap = float(cfg.get("capital_mxn") or 0.0)
+    if cap <= 0:
+        return _run_core(px, cfg, mkt, bench_r, sector_of, dy_of, strategy=strategy, unavailable=unavailable, fx=fx, est=est)
+    whole = bool(cfg.get("whole_mx", True))
+    fixed = {t for t, w in ((cfg.get("extra") or {}).get("fixed") or {}).items() if w > 0}
+    fx_last = float(fx.dropna().iloc[-1]) if fx is not None and len(fx.dropna()) else None
+    eff = effective_max_assets(cfg, px, mkt, cap)
+    given = cfg.get("cap_fit")
+    if given is not None:
+        steps = [given.get("phi")]
+    elif not whole or fx_last is None:
+        steps = [None]            # todo fraccionado (o sin tipo de cambio para planear): no hay títulos que no alcancen
+    else:
+        steps = list(FIT_STEPS)
+    best, last_err, attempts = None, None, []
+    for phi in steps:
+        excl, caps = unaffordable_titles(px, cfg, mkt, cap, phi, eff, fixed) if (phi is not None and whole) else (set(), {})
+        px_a = px.drop(columns=[c for c in excl if c in px.columns])
+        cfg_a = {**cfg, "max_assets": eff}
+        r = _run_core(px_a, cfg_a, mkt, bench_r, sector_of, dy_of, strategy=strategy, unavailable=unavailable, fx=fx, est=est)
+        if "error" in r:
+            attempts.append({"phi": phi, "error": r["error"].splitlines()[0]})
+            last_err = r
+            continue
+        sim = None
+        if fx_last:
+            sim = simulate_plan(r["weights"], prices_from_px(px.ffill().iloc[-1], fx_last, list(r["weights"])), cap, fx_last, mkt,
+                                r["limits"], cfg["max_w"], whole=whole, fractional_usd=FRACTIONAL_USD, fees=cfg.get("fees"))
+        ok = sim is not None and not sim["rmsgs"] and sim["left_pct"] <= LEFTOVER_MAX and not r["violations"]
+        attempts.append({"phi": phi, "n_excluded": len(excl), "n_assets": len(r["weights"]),
+                         "left_pct": None if sim is None else sim["left_pct"], "limits_ok": None if sim is None else not sim["rmsgs"]})
+        notes = list(r["notes"])
+        if eff < int(cfg["max_assets"]):
+            if cap / eff >= MIN_POSITION_MXN:
+                notes.append(f"Con {cap:,.0f} pesos se arman hasta **{eff} activos** (no {cfg['max_assets']}): cada posición debería pesar al "
+                             f"menos {MIN_POSITION_MXN:,.0f} pesos para que valga la pena su comisión y su redondeo.")
+            else:
+                notes.append(f"Con {cap:,.0f} pesos se arman **{eff} activos** (no {cfg['max_assets']}), que es lo mínimo para llenar todos los "
+                             f"mercados; aun así cada posición queda en unos {cap / eff:,.0f} pesos, por debajo de los {MIN_POSITION_MXN:,.0f} "
+                             "que conviene: sube el monto o quita mercados.")
+        if excl:
+            notes.append(f"No compitieron {len(excl)} activos de la BMV cuyo título cuesta más de lo que le toca a su lugar en el portafolio "
+                         "(en pesos se compran títulos completos).")
+        r = {**r, "notes": notes, "cap_fit": {"phi": phi},
+             "cap_plan": {"cap_mxn": cap, "eff_max_assets": eff, "max_assets": int(cfg["max_assets"]), "phi": phi,
+                          "n_excluded": len(excl), "price_caps": caps, "attempts": list(attempts), "min_position": MIN_POSITION_MXN,
+                          "ok": ok, "left_pct": None if sim is None else sim["left_pct"],
+                          "rmsgs": [] if sim is None else list(sim["rmsgs"])}}
+        score = (len(r["cap_plan"]["rmsgs"]) + len(r["violations"]), r["cap_plan"]["left_pct"] if sim is not None else 0.0)
+        if best is None or score < best[0]:
+            best = (score, r)
+        if ok:
+            break
+    return best[1] if best else (last_err or {"error": "No se pudo construir el portafolio.", "notes": [], "unavailable": {}})
 
 
 def extra_from_settings(bs: dict | None, tickers: list[str], rets: pd.DataFrame, bench_r: pd.Series | None = None):

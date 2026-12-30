@@ -98,6 +98,10 @@ def market_map(extra_markets: dict[str, str] | None = None) -> dict[str, str]:
 # PERFILES Y LÍMITES POR MERCADO
 # ─────────────────────────────────────────────────────────────
 
+# El broker de Eduardo permite comprar fracciones de acciones/ETFs de EE. UU.: lo que cotiza en dólares se compra por monto. La BMV
+# (lo que cotiza en pesos) se compra en títulos completos (apagable con «Títulos enteros en México»).
+FRACTIONAL_USD = True
+
 PROFILES: dict[str, dict[str, int] | None] = {
     "Conservador": {"USA": 20, "Mexico": 25, "Fibras": 20, "RentaFija": 30, "Criptos": 5},
     "Balanceado": {"USA": 40, "Mexico": 25, "Fibras": 15, "RentaFija": 15, "Criptos": 5},
@@ -449,7 +453,7 @@ def returns_from_prices(prices_mxn: pd.DataFrame, tickers: list[str]) -> pd.Data
 def buy_list(weights: dict[str, float], prices: dict, capital_usd: float, fx: float,
              mkt: dict[str, str], whole_shares: bool = False, min_weight: float = 0.0005,
              fees: dict | None = None, limits: dict | None = None, max_w: float | None = None,
-             fill_leftover: bool = True) -> pd.DataFrame:
+             fill_leftover: bool = True, fractional_usd: bool = False) -> pd.DataFrame:
     """Lista de compra. `prices` = salida de fetch_live_prices: para .MX se usa `price_native` (pesos) y para el
     resto `price` (dólares). Cada fila va en la moneda en que se compra el activo; además trae el monto en USD y
     en MXN. Columnas: Ticker, Mercado, Peso, Moneda, Precio, Títulos, Monto, Monto USD, Monto MXN.
@@ -461,7 +465,11 @@ def buy_list(weights: dict[str, float], prices: dict, capital_usd: float, fx: fl
     Con títulos enteros sobra efectivo (lo que no alcanza para un título de cada activo). Si `fill_leftover`, ese sobrante se
     reparte comprando, uno a uno, un título del activo que más debajo de su peso objetivo esté, mientras alcance (con su
     comisión) y no se rompa el peso máximo por activo (`max_w`) ni el tope de su mercado (`limits`). Un mercado por
-    debajo de su mínimo se atiende primero. Nunca se pasa del capital."""
+    debajo de su mínimo se atiende primero. Nunca se pasa del capital.
+
+    `whole_shares` aplica a lo que cotiza en pesos (BMV). Con `fractional_usd` los activos en dólares se compran por monto
+    (fracciones, como en un broker de EE. UU. que las permite) aunque `whole_shares` esté activo; lo que aún sobre después de
+    los títulos enteros se reparte en esos activos fraccionados, sin romper el peso máximo ni el tope de su mercado."""
     use_fees = fees is not None and fees_mod.active(fees)
     fz = fees_mod.normalize(fees) if use_fees else None
     rows = []
@@ -512,13 +520,16 @@ def buy_list(weights: dict[str, float], prices: dict, capital_usd: float, fx: fl
             continue
         sched = fees_mod.schedule_for(t, fz) if use_fees else None
         budget = fees_mod.max_amount_for_budget(target_native, sched) if use_fees else target_native
-        sh = math.floor(budget / px + 1e-9) if whole_shares else fees_mod.floor_to(budget / px, 6)     # siempre hacia abajo: nunca pasa del capital
-        state[t] = {"w": w, "px": px, "ccy": ccy, "sched": sched, "sh": sh}
+        whole_t = whole_shares and not (fractional_usd and ccy == "USD")
+        sh = math.floor(budget / px + 1e-9) if whole_t else fees_mod.floor_to(budget / px, 6)     # siempre hacia abajo: nunca pasa del capital
+        state[t] = {"w": w, "px": px, "ccy": ccy, "sched": sched, "sh": sh, "frac": bool(fractional_usd and ccy == "USD")}
         rows.append(_row(t, w, px, ccy, sh))
         order.append(t)
 
     if whole_shares and fill_leftover and state:
         _fill_leftover(state, capital_usd, fx, mkt, limits, max_w, use_fees)
+        if any(v["frac"] for v in state.values()):
+            _topup_fractional(state, capital_usd, fx, mkt, limits, max_w, use_fees)
         rows = [r if t is None else _row(t, state[t]["w"], state[t]["px"], state[t]["ccy"], state[t]["sh"])
                 for r, t in zip(rows, order)]
     return pd.DataFrame(rows)
@@ -544,6 +555,8 @@ def _fill_leftover(state: dict, capital_usd: float, fx: float, mkt: dict, limits
             mw[mkt.get(t, "")] = mw.get(mkt.get(t, ""), 0.0) + vv
         best, best_key = None, None
         for t, v in state.items():
+            if v.get("frac"):                  # los fraccionados se completan aparte (`_topup_fractional`)
+                continue
             extra = usd(cost_native(v, v["sh"] + 1) - cost_native(v, v["sh"]), v["ccy"])
             if extra > remaining + 1e-9:       # no alcanza (con su comisión)
                 continue
@@ -566,14 +579,65 @@ def _fill_leftover(state: dict, capital_usd: float, fx: float, mkt: dict, limits
         state[best]["sh"] += 1
 
 
+def _topup_fractional(state: dict, capital_usd: float, fx: float, mkt: dict, limits: dict | None, max_w: float | None,
+                      use_fees: bool, n_steps: int = 60) -> None:
+    """Reparte lo que sobró DESPUÉS de los títulos enteros entre los activos fraccionados, en pasos chicos hacia el que más
+    debajo de su peso objetivo esté, sin pasar el peso máximo por activo ni el tope de su mercado ni el capital."""
+    def usd(native: float, ccy: str) -> float:
+        return native / fx if ccy == "MXN" else native
+
+    def cost_native(st_: dict, sh: float) -> float:
+        amt = sh * st_["px"]
+        return amt + (fees_mod.fee_for_amount(amt, st_["sched"]) if use_fees else 0.0)
+
+    for _ in range(n_steps * 4):
+        spent = sum(usd(cost_native(v, v["sh"]), v["ccy"]) for v in state.values())
+        remaining = capital_usd - spent
+        if remaining <= max(capital_usd * 1e-4, 1e-6):
+            break
+        vals = {t: usd(v["sh"] * v["px"], v["ccy"]) for t, v in state.items()}
+        total = sum(vals.values())
+        mw: dict[str, float] = {}
+        for t, vv in vals.items():
+            mw[mkt.get(t, "")] = mw.get(mkt.get(t, ""), 0.0) + vv
+        step = max(remaining / n_steps * 2, capital_usd * 5e-4)
+        best, best_key, best_add = None, None, 0.0
+        for t, v in state.items():
+            if not v["frac"]:
+                continue
+            room = remaining
+            if max_w is not None and max_w < 1:
+                room = min(room, (max_w * total - vals[t]) / (1.0 - max_w))
+            lo_hi = (limits or {}).get(mkt.get(t, ""))
+            if lo_hi is not None and lo_hi[1] < 1:
+                room = min(room, (lo_hi[1] * total - mw.get(mkt.get(t, ""), 0.0)) / (1.0 - lo_hi[1]))
+            room = min(room, step)
+            if room <= capital_usd * 1e-5:
+                continue
+            below_min = bool(lo_hi is not None and total > 0 and mw.get(mkt.get(t, ""), 0.0) / total < lo_hi[0] - 2e-3)
+            key = (below_min, v["w"] - (vals[t] / total if total > 0 else 0.0))
+            if best_key is None or key > best_key:
+                best, best_key, best_add = t, key, room
+        if best is None:
+            break
+        v = state[best]
+        budget_native = cost_native(v, v["sh"]) + (best_add * fx if v["ccy"] == "MXN" else best_add)
+        amt = fees_mod.max_amount_for_budget(budget_native, v["sched"]) if use_fees else budget_native
+        new_sh = fees_mod.floor_to(amt / v["px"], 6)
+        if new_sh <= v["sh"]:
+            break
+        v["sh"] = new_sh
+
+
 def min_capital_for_limits(weights: dict[str, float], prices: dict, fx: float, mkt: dict[str, str],
                            limits: dict, max_w: float, fees: dict | None = None, start_usd: float = 100.0,
-                           step: float = 1.12, max_steps: int = 70) -> float | None:
+                           step: float = 1.12, max_steps: int = 70, fractional_usd: bool = False) -> float | None:
     """Capital (USD) más chico, a partir de `start_usd` y en pasos de ~12 %, con el que la lista de compra con títulos
     enteros ya cumple los límites por mercado y el peso máximo por activo. None si ni subiendo el capital ~2,000 veces."""
     cap = max(float(start_usd), 1.0)
     for _ in range(max_steps):
-        bl = buy_list(weights, prices, cap, fx, mkt, whole_shares=True, fees=fees, limits=limits, max_w=max_w)
+        bl = buy_list(weights, prices, cap, fx, mkt, whole_shares=True, fees=fees, limits=limits, max_w=max_w,
+                      fractional_usd=fractional_usd)
         ok = bl.dropna(subset=["Precio"]) if len(bl) else bl
         if len(ok) and not realized_check(ok, mkt, limits, max_w)[1]:
             return cap
@@ -595,6 +659,47 @@ def realized_check(bl: pd.DataFrame, mkt: dict[str, str], limits: dict[str, tupl
     msgs += [f"{t} pesa {w:.1%} (máximo por activo {max_w:.0%})" for t, w in sorted(rw.items(), key=lambda kv: -kv[1])
              if w > max_w + tol]
     return rw, msgs
+
+
+def simulate_plan(weights: dict[str, float], prices: dict, cap_mxn: float, fx: float, mkt: dict[str, str],
+                  limits: dict, max_w: float, whole: bool = True, fractional_usd: bool = True,
+                  fees: dict | None = None) -> dict:
+    """Qué se compraría con `cap_mxn`: la lista (`buy_list`) más lo que importa para decidir si el plan sirve: cuánto se invierte
+    (sin comisiones), cuánto sobra o se va en comisiones, pesos reales y límites que no se cumplen. Sin tocar la red."""
+    use_fees = fees is not None and fees_mod.active(fees)
+    cap_usd = cap_mxn / fx
+    bl = buy_list(weights, prices, cap_usd, fx, mkt, whole_shares=whole, fees=fees if use_fees else None, limits=limits,
+                  max_w=max_w, fractional_usd=fractional_usd)
+    out: dict = {"bl": bl, "ok": bl.iloc[0:0] if bl.empty else bl.dropna(subset=["Precio"]), "cap_mxn": float(cap_mxn),
+                 "use_fees": use_fees, "no_px": [] if bl.empty else bl[bl["Precio"].isna()]["Ticker"].tolist()}
+    ok = out["ok"]
+    if ok.empty:
+        return {**out, "spent_mxn": 0.0, "spent_usd": 0.0, "fee_mxn": 0.0, "fee_usd": 0.0, "left_mxn": float(cap_mxn),
+                "left_usd": cap_usd, "left_pct": 1.0, "invested_mxn": 0.0, "rw": {}, "n_buy": 0,
+                "rmsgs": ["Con este capital no alcanza para comprar ningún título."]}
+    if use_fees:
+        spent_usd, spent_mxn = float(ok["Total USD"].sum()), float(ok["Total MXN"].sum())
+        fee_usd, fee_mxn = float(ok["Comisión USD"].sum()), float(ok["Comisión MXN"].sum())
+    else:
+        spent_usd, spent_mxn = float(ok["Monto USD"].sum()), float(ok["Monto MXN"].sum())
+        fee_usd = fee_mxn = 0.0
+    rw, rmsgs = realized_check(ok, mkt, limits, max_w)
+    left = max(cap_mxn - spent_mxn, 0.0)
+    return {**out, "spent_mxn": spent_mxn, "spent_usd": spent_usd, "fee_mxn": fee_mxn, "fee_usd": fee_usd, "left_mxn": left,
+            "left_usd": max(cap_usd - spent_usd, 0.0), "left_pct": left / cap_mxn if cap_mxn > 0 else 0.0,
+            "invested_mxn": float(ok["Monto MXN"].sum()), "rw": rw, "rmsgs": rmsgs, "n_buy": int((ok["Títulos"] > 0).sum())}
+
+
+def prices_from_px(px_mxn: pd.Series, fx: float, tickers: list[str]) -> dict:
+    """Precio de un título de cada activo con el último dato de `px_mxn` (en pesos): `price_native` en su moneda y `price` en USD,
+    con el formato que espera `buy_list`. Sirve para planear sin descargar precios actuales."""
+    out = {}
+    for t in tickers:
+        v = px_mxn.get(t)
+        if v is None or not np.isfinite(v) or v <= 0:
+            continue
+        out[t] = {"price": float(v) / fx, "price_native": float(v) if quote_ccy(t) == "MXN" else float(v) / fx}
+    return out
 
 
 # ─────────────────────────────────────────────────────────────

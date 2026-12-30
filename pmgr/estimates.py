@@ -458,9 +458,13 @@ def estimate_many(raws: dict, px_mxn: pd.DataFrame, vols: dict, rf: float, fx_d:
 # PORTAFOLIO
 # ─────────────────────────────────────────────────────────────
 
-def portfolio_estimate(weights: dict, ests: dict, port_vol: float, capital: float | None = None) -> dict:
+def portfolio_estimate(weights: dict, ests: dict, port_vol: float, capital: float | None = None, invested: float = 1.0,
+                       cost: float = 0.0) -> dict:
     """Esperado y rango (mal / normal / muy buen año) del portafolio. La incertidumbre de la estimación se suma a la volatilidad
-    histórica (supuesto conservador: los errores de estimación de los activos van juntos)."""
+    histórica (supuesto conservador: los errores de estimación de los activos van juntos).
+    `invested` (0–1): parte del capital realmente invertida en `weights`; el resto es efectivo sin rendimiento, así que los
+    retornos (esperado y rango) se miden sobre TODO el capital (= invertido × retorno de lo invertido − `cost`, la parte del capital que se
+    va en comisiones). `port_vol` es el de lo invertido."""
     ws = {t: w for t, w in weights.items() if w > 0 and t in ests}
     tot = sum(ws.values())
     if tot <= 0:
@@ -473,8 +477,10 @@ def portfolio_estimate(weights: dict, ests: dict, port_vol: float, capital: floa
     med = lognormal_median(mu, sig)
     conf = sum(w * ests[t]["conf"] for t, w in ws.items())
     data_w = sum(w for t, w in ws.items() if ("analyst" in ests[t]["components"] or "fund" in ests[t]["components"]) or ests[t].get("fixed"))
-    out = {"mu": mu, "median": med, "low": lo, "high": hi, "sigma": sig, "sigma_est": sig_e, "vol": port_vol, "conf": conf, "level": level_of(conf),
-           "data_weight": data_w, "n": len(ws)}
+    f = float(min(max(invested, 0.0), 1.0))
+    c = max(float(cost), 0.0)
+    out = {"mu": mu * f - c, "median": med * f - c, "low": lo * f - c, "high": hi * f - c, "sigma": sig, "sigma_est": sig_e, "vol": port_vol, "conf": conf,
+           "level": level_of(conf), "data_weight": data_w, "n": len(ws), "invested": f, "cost": c}
     if capital:
         out["capital"] = float(capital)
         out["money"] = {k: float(capital) * out[k] for k in ("low", "median", "mu", "high")}

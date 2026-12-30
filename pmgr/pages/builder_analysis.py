@@ -361,6 +361,11 @@ def render_stress(res: dict) -> None:
                "entonces, se estima con su beta × lo que hizo el mercado. Pesos constantes.",
                help="Cada crisis va de máximo a mínimo del S&P 500. El pasado no es un límite de lo que puede doler.")
     rows = lab.get("stress")
+    rp = res.get("real_plan")
+    if rows and rp and rp.get("weights"):          # con monto: lo que de verdad se compra (pesos reales y sobrante como efectivo)
+        rows = buildlab.stress_reweight(rows, rp["weights"], rp["invested"], rp["cost"])
+        st.caption("Con tu monto: se aplican los pesos **reales** de la lista de compra (ya redondeados a títulos) y el sobrante cuenta como "
+                   "efectivo que no rinde, así que los números son sobre todo tu capital.")
     if not rows or not any(r.get("ok") for r in rows):
         why = next((r.get("reason") for r in (rows or []) if r.get("reason")), None) or lab.get("stress_err") or "sin datos de las crisis"
         st.warning(f"No se pudieron calcular las crisis históricas al construir ({why}). Vuelve a construir para intentarlo otra vez.")
@@ -389,6 +394,8 @@ def render_stress(res: dict) -> None:
     if details:
         pick = st.selectbox("Detalle por activo", list(details), key="bld_stress_pick")
         d = details[pick].copy()
+        if rp and rp.get("weights"):
+            d["Peso"] = d["Ticker"].map(lambda t: rp["weights"].get(t, 0.0)) * rp["invested"]       # sobre todo el capital; el resto es efectivo
         d["Peso"] = d["Peso"].map(lambda v: f"{v:.1%}")
         d["Rendimiento"] = d["Rendimiento"].map(lambda v: f"{v:.1%}")
         _tbl(d)
@@ -410,6 +417,62 @@ def _stat_rows(st_in: dict, st_out: dict) -> pd.DataFrame:
                          "Volatilidad": _pct(p["Volatilidad Anual"]), "Sharpe": _num(p["Sharpe Ratio"]),
                          "Caída máxima": _pct(p["Max Drawdown"])})
     return pd.DataFrame(rows)
+
+
+OOS_TIE = 0.005          # diferencia de rendimiento (0.5 puntos) por debajo de la cual se considera empate
+
+
+def oos_verdict(ev: dict) -> dict | None:
+    """Veredicto en palabras de la prueba fuera de muestra: ¿el portafolio le ganó al benchmark y a los mismos activos en partes iguales?
+    {kind: gano_ambos | solo_benchmark | solo_iguales | ninguno | solo_iguales_sin_bench..., text, caveat}. None si no hay con qué comparar."""
+    out = ev.get("out") or {}
+    pf, eq, bm = out.get("Portafolio"), out.get("Mismos activos en partes iguales"), out.get("Benchmark")
+    if not pf or not eq:
+        return None
+    p, e = float(pf["Retorno Período"]), float(eq["Retorno Período"])
+    d_eq = p - e
+    wins_eq = d_eq > OOS_TIE
+    ties_eq = abs(d_eq) <= OOS_TIE
+
+    def rel(d: float, tie: bool, name: tuple[str, str, str]) -> str:
+        a, de, con = name                       # «le ganó AL benchmark» · «quedó por debajo DEL benchmark» · «empató CON el benchmark»
+        if tie:
+            return f"empató {con} ({d * 100:+.1f} pts)"
+        return f"le ganó {a} ({d * 100:+.1f} pts)" if d > 0 else f"quedó por debajo {de} ({d * 100:+.1f} pts)"
+
+    n = int(out.get("n_days", 0) or 0)
+    caveat = (f"Es **un solo período** de {n} días hábiles: una ventana no prueba que el método sirva ni que no, porque pudo ganar o perder "
+              "por la racha de esos meses. Tómalo como una señal; confirma con la otra ventana (1 o 2 años) y con la pestaña Estrategias.")
+    if n < 252:
+        caveat += " Con menos de un año de datos pesa todavía menos."
+    t_eq = rel(d_eq, ties_eq, ("a los mismos activos en partes iguales", "de los mismos activos en partes iguales",
+                               "con los mismos activos en partes iguales"))
+    if not bm:
+        kind = "gano_iguales" if wins_eq else ("empate" if ties_eq else "pierde_iguales")
+        head = "Sin benchmark para comparar. "
+        return {"kind": kind, "head": "Veredicto parcial", "text": head + f"Fuera de muestra el portafolio {t_eq}.", "caveat": caveat}
+    b = float(bm["Retorno Período"])
+    d_bm = p - b
+    wins_bm, ties_bm = d_bm > OOS_TIE, abs(d_bm) <= OOS_TIE
+    t_bm = rel(d_bm, ties_bm, ("al benchmark", "del benchmark", "con el benchmark"))
+    good_bm, good_eq = wins_bm or ties_bm, wins_eq or ties_eq
+    if wins_bm and wins_eq:
+        kind, head = "gano_ambos", "Funcionó en esta ventana"
+    elif not good_bm and not good_eq:
+        kind, head = "ninguno", "No funcionó en esta ventana"
+    elif good_bm and not good_eq:
+        kind, head = "solo_benchmark", "Resultado mixto: el optimizador no aportó"
+    elif good_eq and not good_bm:
+        kind, head = "solo_iguales", "Resultado mixto: no superó al mercado"
+    else:
+        kind, head = "empate", "Empate en esta ventana"
+    return {"kind": kind, "head": head, "text": f"Fuera de muestra el portafolio {t_bm} y {t_eq}.", "caveat": caveat}
+
+
+def _show_verdict(v: dict) -> None:
+    msg = f"**{v['head']}.** {v['text']}"
+    {"gano_ambos": st.success, "ninguno": st.warning}.get(v["kind"], st.info)(msg)
+    st.caption(v["caveat"])
 
 
 def render_oos(res: dict) -> None:
@@ -450,6 +513,9 @@ def render_oos(res: dict) -> None:
     if not ev["out"]:
         st.warning("Quedaron muy pocos días fuera de muestra para medir.")
         return
+    verdict = oos_verdict(ev)
+    if verdict:
+        _show_verdict(verdict)
     tbl = _stat_rows(ev["in"], ev["out"])
     _tbl(tbl)
     if any(p.get("Retorno Anual Est") for p in ev["out"].values() if isinstance(p, dict)):
