@@ -58,18 +58,17 @@ def fx_info(settings: dict, cetes: float) -> dict:
 # SUPUESTOS (antes de construir)
 # ─────────────────────────────────────────────────────────────
 
-def settings_ui() -> tuple[dict, bool]:
-    """Interruptor + supuestos. Devuelve (supuestos, usar_para_elegir)."""
-    section("4 · RENDIMIENTO ESPERADO POR ANÁLISIS")
-    st.caption("La cifra principal de la página: a 12 meses y en pesos, para cada activo y para el portafolio. Mezcla **analistas**, "
-               "**fundamentales** y un **ancla de riesgo** (CETES + prima), más un ajuste **técnico** chico. Los datos salen de Yahoo; "
-               "si no hay (ETFs, FIBRAs con pocos analistas, fondos GBM, cripto) se usa lo que haya y se dice. El rendimiento "
-               "histórico queda como referencia.")
-    on = st.toggle("Usar estas estimaciones para elegir y ponderar", key="bld_est_on",
-                   help="Apagado (por defecto): el portafolio se elige y se pondera como siempre, con el historial; las estimaciones solo se "
-                        "muestran. Encendido: entre los mejores candidatos se prefiere a los de mayor rendimiento esperado por análisis y el "
+def settings_ui(cetes: float | None = None) -> tuple[dict, bool]:
+    """Interruptor + supuestos (van dentro de Ajustes avanzados → Experto). Devuelve (supuestos, usar_para_elegir).
+    `cetes` = tasa CETES en uso (fracción) para mostrar el tipo de cambio supuesto."""
+    on = st.toggle("Usar estimaciones para elegir y ponderar", key="bld_est_on",
+                   help="Apagado (por defecto): el portafolio se elige y se pondera con el historial; el rendimiento esperado por análisis solo "
+                        "se muestra. Encendido: entre los mejores candidatos se prefiere a los de mayor rendimiento esperado por análisis y el "
                         "optimizador usa esos retornos en lugar de los históricos. Al construir verás cuánto cambian los pesos y la estabilidad.")
-    with st.expander("Supuestos de la estimación (editables)"):
+    st.caption("Mezcla analistas, fundamentales y un ancla de riesgo (CETES + prima), más un ajuste técnico chico. Pesos y supuestos editables.",
+               help="Los datos salen de Yahoo. Si faltan (ETFs, FIBRAs con pocos analistas, fondos GBM, cripto) se usa lo que haya y se dice; "
+                    "nunca se inventa un dato.")
+    if True:
         c1, c2, c3 = st.columns(3, gap="large")
         with c1:
             st.markdown("**Pesos de cada fuente** (relativos)")
@@ -99,7 +98,7 @@ def settings_ui() -> tuple[dict, bool]:
             if st.session_state.get("bld_est_fx_mode") == FX_LABELS["manual"]:
                 st.number_input("Cambio anual del dólar (%; + = el peso se deprecia)", -30.0, 30.0, step=0.5, key="bld_est_fx_manual")
         s = settings_from_state()
-        fxa = fx_info(s, float(st.session_state.get("bld_cetes_manual", 9.0)) / 100)
+        fxa = fx_info(s, float(cetes if cetes is not None else float(st.session_state.get("bld_cetes_manual", 9.0)) / 100))
         st.caption("Supuesto de tipo de cambio ahora: " + fxa["label"])
     return settings_from_state(), bool(on)
 
@@ -278,12 +277,12 @@ def render_tab(res: dict) -> None:
     if pv is None:
         st.warning("No se pudo calcular el rendimiento esperado por análisis con estos datos. Abajo sigue el histórico como referencia.")
         return
-    st.caption("Escenario a 12 meses, en pesos, con los supuestos editables de la sección «4 · Rendimiento esperado por análisis». "
-               "**No es un pronóstico**: se apoya en lo que dicen los analistas, en los fundamentales y en el riesgo, y trae su propio rango.")
+    st.caption("Escenario a 12 meses, en pesos, con los supuestos de Ajustes avanzados → Experto. **No es un pronóstico**.",
+               help="Se apoya en lo que dicen los analistas, en los fundamentales y en el riesgo, y trae su propio rango.")
     headline_cards(pv)
     p, fx = pv["port"], pv["fx"]
     cap_txt = (f"con tu capital de {_mxn(pv['cap'], True)}" if pv["cap_user"] else
-               f"por cada {_mxn(pv['cap'], True)} invertidos (captura tu capital en «Lista de compra» para verlo con el tuyo)")
+               f"por cada {_mxn(pv['cap'], True)} invertidos (indica cuánto vas a invertir en el Paso 1 para verlo con tu monto)")
     st.caption(f"Confianza del portafolio: **{p['level']}** · {p['data_weight']:.0%} del peso tiene datos de analistas, fundamentales o regla fija · "
                f"rango = volatilidad histórica del portafolio ({p['vol']:.1%}) más la incertidumbre de la estimación · montos {cap_txt}. "
                f"Referencia histórica (no es pronóstico): {res.get('hist_stats', res['stats'])[0]:+.1%} anual.")
@@ -291,7 +290,7 @@ def render_tab(res: dict) -> None:
     if res.get("est_used"):
         built = (res["cfg"].get("est_cfg") or {})
         if estimates.clean_settings(built) != s:
-            st.warning("Cambiaste los supuestos después de construir: los pesos de abajo se calcularon con los de entonces. "
+            st.warning("Cambiaste los supuestos después de construir: los pesos se calcularon con los de entonces. "
                        "Presiona **Construir portafolio** para usarlos.")
     tbl = _estimate_table(res, pv)
     if not tbl.empty:

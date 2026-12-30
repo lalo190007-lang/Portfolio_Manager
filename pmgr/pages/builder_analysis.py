@@ -12,8 +12,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from pmgr import buildlab
-from pmgr.buildcore import oos_evaluate, oos_setup, optimize_assets
-from pmgr.data import fetch_history
+from pmgr.buildcore import oos_evaluate, oos_setup, rerun_core
 from pmgr.insights import exposure_by
 from pmgr.optimizer import STRATEGIES
 from pmgr.theme import (
@@ -45,7 +44,6 @@ from pmgr.theme import (
     loading,
     show_chart,
 )
-from pmgr.universe import limit_violations
 
 CHART_COLORS = [C_BLUE, C_GREEN, C_GOLD, C_PURPLE, C_ORANGE, C_PINK, C_CYAN, C_GREEN_MD,
                 C_GOLD_LT, C_PURPLE_LT, C_RED, C_CYAN_LT]
@@ -270,7 +268,8 @@ def _fan(mc: dict) -> None:
     show_chart(fig, width="stretch", config=PLOTLY_CONFIG)
 
 
-def render_montecarlo(res: dict) -> None:
+def render_montecarlo(res: dict, capital_mxn: float = 0.0) -> None:
+    """`capital_mxn` = lo que se va a invertir (Paso 1 de la página), en pesos: es el capital inicial de la simulación."""
     cfg, w, rets = res["cfg"], res["weights"], res["rets"]
     pr = buildlab.portfolio_series(rets, w)
     if len(pr) < 120:
@@ -313,8 +312,13 @@ def render_montecarlo(res: dict) -> None:
                 st.caption(f"Supuesto: CETES {cfg['cetes']:.2%} + {sharpe:.2f} × volatilidad {pr_vol:.1%} = prima {prem:.1%}{at_cap}"
                            f"{capped}.")
     d1, d2, d3 = st.columns(3, gap="large")
+    init = max(float(capital_mxn or 0.0), 0.0)
     with d1:
-        init = st.number_input("Capital inicial (MXN)", min_value=0.0, step=10000.0, format="%.0f", key="bld_mc_init")
+        if init > 0:
+            st.metric("Capital inicial", _mxn(init), help="Es lo que indicaste en «¿Cuánto vas a invertir?», en pesos (si lo diste en "
+                                                         "dólares, al tipo de cambio de hoy).")
+        else:
+            st.caption("Capital inicial: indica cuánto vas a invertir arriba, en el Paso 1.")
     with d2:
         monthly = st.number_input("Aportación mensual (MXN)", min_value=0.0, step=500.0, format="%.0f", key="bld_mc_monthly",
                                   help="Opcional: se aporta al cierre de cada mes.")
@@ -322,7 +326,7 @@ def render_montecarlo(res: dict) -> None:
         goal = st.number_input("Meta a alcanzar (MXN)", min_value=0.0, step=50000.0, format="%.0f", key="bld_mc_goal",
                                help="Opcional. 0 = sin meta.")
     if init <= 0 and monthly <= 0:
-        st.info("Indica un capital inicial o una aportación mensual.")
+        st.info("Indica cuánto vas a invertir (Paso 1) o una aportación mensual.")
         return
     mc = buildlab.monte_carlo(pr, mu, float(init), float(monthly), goal=float(goal) or None)
     if not mc:
@@ -351,18 +355,17 @@ def render_montecarlo(res: dict) -> None:
 # ─────────────────────────────────────────────────────────────
 
 def render_stress(res: dict) -> None:
+    """Las crisis se calculan UNA vez, al construir (no hay botón): aquí solo se muestran."""
     lab = _lab(res)
-    st.caption("Aplica tus pesos a las crisis que ya usa la app (de máximo a mínimo del S&P 500). Si un activo no existía entonces, "
-               "se estima con su beta × lo que hizo el mercado. Pesos constantes; medido en dólares, como la página Riesgo. "
-               "El pasado no es un límite de lo que puede doler.")
-    if st.button("Correr escenarios históricos", key="bld_stress_go"):
-        spy_r = res.get("spy_r")
-        betas = buildlab.asset_betas(res["rets"], spy_r) if spy_r is not None else {}
-        with loading("Descargando las crisis…", "both"):
-            lab["stress"] = buildlab.stress_all(res["weights"], fetch_history, betas)
+    st.caption("Tus pesos aplicados a las crisis que ya usa la app, **medido en dólares** (como la página Riesgo). Si un activo no existía "
+               "entonces, se estima con su beta × lo que hizo el mercado. Pesos constantes.",
+               help="Cada crisis va de máximo a mínimo del S&P 500. El pasado no es un límite de lo que puede doler.")
     rows = lab.get("stress")
-    if not rows:
-        return
+    if not rows or not any(r.get("ok") for r in rows):
+        why = next((r.get("reason") for r in (rows or []) if r.get("reason")), None) or lab.get("stress_err") or "sin datos de las crisis"
+        st.warning(f"No se pudieron calcular las crisis históricas al construir ({why}). Vuelve a construir para intentarlo otra vez.")
+        if not rows:
+            return
     out, details = [], {}
     for r in rows:
         if not r.get("ok"):
@@ -488,40 +491,51 @@ def render_oos(res: dict) -> None:
 # ─────────────────────────────────────────────────────────────
 
 def render_compare(res: dict) -> None:
+    """Cada estrategia se corre con EL MISMO método que el resultado principal (selección, estabilidad, peso mínimo, límites): así la
+    fila «elegida» coincide con tu portafolio. La prueba fuera de muestra de cada una es la de la pestaña «Fuera de muestra» (1 año)."""
     lab = _lab(res)
     cfg = res["cfg"]
-    st.caption("Mismos activos, mismos límites; cambia solo la estrategia. Incluye la prueba fuera de muestra de cada una (1 año "
-               "apartado) para no juzgarlas solo por lo que ya pasó.")
+    st.caption("Mismos datos, mismos límites; cambia solo la estrategia. Incluye la prueba fuera de muestra de cada una (1 año apartado) "
+               "para no juzgarlas solo por lo que ya pasó.",
+               help="Cada estrategia pasa por el mismo método que tu portafolio (elegir, estabilizar y limpiar posiciones chicas), así que la "
+                    "fila marcada «elegida» es tu portafolio.")
+    if res.get("est_used"):
+        st.caption("ℹ️ Tu portafolio se eligió con el rendimiento esperado por análisis; aquí todas las estrategias, incluida la elegida, "
+                   "usan solo el historial.")
     if st.button("Comparar las estrategias", key="bld_cmp_go"):
-        with loading("Optimizando con cada estrategia…", "both"):
+        with loading("Corriendo cada estrategia con el mismo método…", "both"):
             rows, weights, series = [], {}, {}
-            chosen, rets = res["chosen"], res["rets"]
-            setup = oos_setup(res, 1.0)
+            setup_err, cut = None, None
             for s in STRATEGIES:
-                o = optimize_assets(chosen, rets, cfg, res["mkt"], res["limits"], s, res.get("bench_r"),
-                                    res["sector_of"], res["dy_of"])
-                w = o["w"]
+                core = rerun_core(res, s)
+                if "error" in core:
+                    rows.append({"s": s, "err": core["error"].splitlines()[0]})
+                    continue
+                w, rets = core["weights"], core["rets"]
                 weights[s] = w
                 pr = buildlab.portfolio_series(rets, w)
                 p = buildlab.compute_performance_metrics(pr, cfg["cetes"]) if len(pr) > 30 else {}
                 series[s] = pr
-                row = {"s": s, "n": sum(1 for v in w.values() if v >= 0.005), "top": max(w.values()) if w else np.nan, "ins": p,
-                       "viol": limit_violations(w, res["mkt"], res["limits"])}
-                if "error" not in setup:
-                    wo = optimize_assets(setup["core"]["chosen"], setup["core"]["rets"], cfg, res["mkt"], res["limits"], s,
-                                         setup["bench_tr"], res["sector_of"], res["dy_of"])["w"]
-                    ev = oos_evaluate(res, setup["cut"], wo, setup["core"]["chosen"])
-                    row["oos"] = ev["out"].get("Portafolio") or {}
+                row = {"s": s, "n": len(w), "top": max(w.values()) if w else np.nan, "ins": p, "viol": core["violations"], "oos": {}}
+                setup = oos_setup(res, 1.0, strategy=s)
+                if "error" in setup:
+                    setup_err = setup["error"]
                 else:
-                    row["oos"] = {}
+                    cut = setup["cut"]
+                    ev = oos_evaluate(res, cut, setup["core"]["weights"], setup["core"]["chosen"])
+                    row["oos"] = ev["out"].get("Portafolio") or {}
                 rows.append(row)
-            lab["cmp"] = {"rows": rows, "weights": weights, "series": series,
-                          "oos_err": setup.get("error"), "cut": setup.get("cut")}
+            lab["cmp"] = {"rows": rows, "weights": weights, "series": series, "oos_err": setup_err, "cut": cut}
     c = lab.get("cmp")
     if not c:
         return
     out = []
     for r in c["rows"]:
+        if r.get("err"):
+            out.append({"Estrategia": _STRAT_LABEL.get(r["s"], r["s"]), "Activos": "—", "Mayor peso": "—", "Retorno (en muestra)": "—",
+                        "Volatilidad": "—", "Sharpe (en muestra)": "—", "Caída máx.": "—", "Retorno fuera de muestra": "—",
+                        "Sharpe fuera de muestra": "—", "Límites": "no se pudo: " + r["err"][:60]})
+            continue
         p, q = r["ins"], r["oos"]
         out.append({"Estrategia": _STRAT_LABEL.get(r["s"], r["s"]) + (" ← elegida" if r["s"] == cfg["strategy"] else ""),
                     "Activos": r["n"], "Mayor peso": _pct(r["top"]),

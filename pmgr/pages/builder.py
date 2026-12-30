@@ -1,9 +1,11 @@
 """Página Construir: arma un portafolio desde cero por mercados (EE. UU., México, FIBRAs/REITs, renta fija, cripto).
 
-Flujo: perfil y % por mercado → universo editable → parámetros → construir. Se comparan los activos en pesos
+Flujo: Paso 1 (cuánto invertir) → Paso 2 (cuánto riesgo) → Construir. Todo lo demás (mercados, activos, reglas, comisiones,
+experto) vive en «Ajustes avanzados», cerrado, con un contador de lo que se salió del valor de inicio. Se comparan los activos en pesos
 (CETES como tasa libre de riesgo) pero CADA activo se muestra y se compra en su moneda: dólares para los de EE. UU.,
 pesos para los .MX. Nada de esta página registra compras ni pisa un portafolio sin confirmación."""
 
+import copy
 from datetime import timedelta
 
 import numpy as np
@@ -14,6 +16,7 @@ import streamlit as st
 from pmgr.config import _today_dt, _today_mx, is_mxn_ticker, quote_ccy
 from pmgr.data import (
     fetch_cetes_checked,
+    fetch_history,
     fetch_live_prices,
     fx_now,
 )
@@ -68,7 +71,6 @@ from pmgr.theme import (
     RGB_BLACK,
     empty_state,
     kpi_card,
-    loading,
     section,
     show_chart,
 )
@@ -77,7 +79,6 @@ from pmgr.universe import (
     MARKET_LABELS,
     MARKETS,
     PROFILES,
-    STALE,
     alloc_total,
     buy_list,
     make_build_settings,
@@ -92,7 +93,9 @@ from pmgr.universe import (
 
 _STRAT_LABEL = {"SmartCluster": "Equilibrada (Sharpe con tope por grupo)", "MinVar": "Mínimo riesgo",
                 "MaxReturn": "Máximo retorno", "ERC": "Riesgo parejo (ERC)"}
-_PROFILE_NAMES = list(PROFILES)
+_RISK_PROFILES = ["Conservador", "Balanceado", "Agresivo"]          # «Personalizado» no se elige: aparece solo al editar los % por mercado
+# Controles que NO se muestran: se usan siempre con su valor de inicio (antes eran «Opciones avanzadas»)
+_N_CLUSTERS, _MAX_CLUSTER_W, _STABLE, _GBM_ON = 4, 0.60, True, True
 _FEE_KEYS = {"USA": "usa", "MEX": "mex"}
 _FEE_DEFAULTS = {f"bld_fee_{_FEE_KEYS[k]}_{f}": float(fees_mod.DEFAULT_FEES[k][f])
                  for k in fees_mod.SCHEDULES for f in ("pct", "min", "fixed", "iva")} | {"bld_fee_warn": fees_mod.DEFAULT_FEES["warn_pct"]}
@@ -112,24 +115,23 @@ def _reset_fees() -> None:
 
 
 def _fees_ui() -> dict:
-    with st.expander("Comisiones de compra (editables)"):
-        st.caption("Comisión de cada orden = **máx(% × monto, mínimo) + cargo fijo**, y sobre eso se suma el **IVA**. "
-                   "Los valores de inicio son solo un punto de partida (México: 0.25 % + IVA; EE. UU.: sin comisión): "
-                   "confírmalos con tu casa de bolsa. Se guardan con el portafolio.")
-        cu, cm = st.columns(2, gap="large")
-        for col, k, title, ccy in ((cu, "usa", "EE. UU. (se paga en dólares)", "USD"), (cm, "mex", "México · .MX (se paga en pesos)", "MXN")):
-            with col:
-                st.markdown(f"**{title}**")
-                st.number_input("Comisión (% del monto)", min_value=0.0, max_value=5.0, step=0.05, format="%.3f", key=f"bld_fee_{k}_pct")
-                st.number_input(f"Mínimo por orden ({ccy})", min_value=0.0, step=1.0, key=f"bld_fee_{k}_min")
-                st.number_input(f"Cargo fijo por orden ({ccy})", min_value=0.0, step=1.0, key=f"bld_fee_{k}_fixed")
-                st.number_input("IVA sobre la comisión (%)", min_value=0.0, max_value=30.0, step=1.0, key=f"bld_fee_{k}_iva")
-        w1, w2 = st.columns([2, 1], gap="large", vertical_alignment="bottom")
-        with w1:
-            st.number_input("Avisar si la comisión supera este % de la orden", min_value=0.1, max_value=20.0, step=0.1,
-                            key="bld_fee_warn", help="Una orden tan chica que la comisión se come ese porcentaje se marca como poco conveniente.")
-        with w2:
-            st.button("Restablecer valores de inicio", key="bld_fee_reset", on_click=_reset_fees, width="stretch")
+    st.caption("Comisión de cada orden = máx(% × monto, mínimo) + cargo fijo, más IVA sobre eso. Se guardan con el portafolio.",
+               help="Los valores de inicio son solo un punto de partida (México: 0.25 % + IVA; EE. UU.: sin comisión): confírmalos con tu "
+                    "casa de bolsa.")
+    cu, cm = st.columns(2, gap="large")
+    for col, k, title, ccy in ((cu, "usa", "EE. UU. (se paga en dólares)", "USD"), (cm, "mex", "México · .MX (se paga en pesos)", "MXN")):
+        with col:
+            st.markdown(f"**{title}**")
+            st.number_input("Comisión (% del monto)", min_value=0.0, max_value=5.0, step=0.05, format="%.3f", key=f"bld_fee_{k}_pct")
+            st.number_input(f"Mínimo por orden ({ccy})", min_value=0.0, step=1.0, key=f"bld_fee_{k}_min")
+            st.number_input(f"Cargo fijo por orden ({ccy})", min_value=0.0, step=1.0, key=f"bld_fee_{k}_fixed")
+            st.number_input("IVA sobre la comisión (%)", min_value=0.0, max_value=30.0, step=1.0, key=f"bld_fee_{k}_iva")
+    w1, w2 = st.columns([2, 1], gap="large", vertical_alignment="bottom")
+    with w1:
+        st.number_input("Avisar si la comisión supera este % de la orden", min_value=0.1, max_value=20.0, step=0.1,
+                        key="bld_fee_warn", help="Una orden tan chica que la comisión se come ese porcentaje se marca como poco conveniente.")
+    with w2:
+        st.button("Restablecer comisiones", key="bld_fee_reset", on_click=_reset_fees, width="stretch")
     return _fees_from_state()
 
 
@@ -146,29 +148,77 @@ def _apply_profile() -> None:
 
 
 def _alloc_edited() -> None:
-    st.session_state["bld_profile"] = "Personalizado"
+    st.session_state["bld_profile"] = None            # editar un % por mercado = perfil personalizado
+
+
+# Valor de inicio de cada control de «Ajustes avanzados» (lo que compara el contador y lo que restablece el botón)
+_ADV_DEFAULTS: dict = {
+    "bld_lists": ["base"], "bld_f_sector": [], "bld_f_ind": [], "bld_f_cap": [], "bld_f_liq": LIQ_STEPS[0][0], "bld_f_dy": 0.0,
+    "bld_f_types": [], "bld_excl": [], "bld_extra": {}, "bld_fixed": [], "bld_fixed_w": {},
+    "bld_max_assets": 12, "bld_max_w": 20, "bld_min_w": 0.0, "bld_max_sector": 100, "bld_max_vol": 0.0, "bld_max_beta": 0.0,
+    "bld_min_dy": 0.0, "bld_strategy": "SmartCluster", "bld_bench": buildlab.DEFAULT_BENCH, "bld_bench_custom": "", "bld_years": 3,
+    **_FEE_DEFAULTS, **be.UI_DEFAULTS}
+# (grupo, nombre en el contador, claves)
+_ADV_ITEMS = [
+    ("Activos", "listas", ["bld_lists"]), ("Activos", "filtro de sector", ["bld_f_sector"]),
+    ("Activos", "filtro de industria", ["bld_f_ind"]), ("Activos", "filtro de tipo", ["bld_f_types"]),
+    ("Activos", "filtro de capitalización", ["bld_f_cap"]), ("Activos", "liquidez mínima", ["bld_f_liq"]),
+    ("Activos", "dividendo mínimo del activo", ["bld_f_dy"]), ("Activos", "activos excluidos", ["bld_excl"]),
+    ("Activos", "activos agregados a mano", ["bld_extra"]), ("Activos", "activos fijos", ["bld_fixed"]),
+    ("Reglas", "máximo de activos", ["bld_max_assets"]), ("Reglas", "peso máximo por activo", ["bld_max_w"]),
+    ("Reglas", "peso mínimo por activo", ["bld_min_w"]), ("Reglas", "máximo por sector", ["bld_max_sector"]),
+    ("Reglas", "volatilidad máxima", ["bld_max_vol"]), ("Reglas", "beta máxima", ["bld_max_beta"]),
+    ("Reglas", "dividendo mínimo del portafolio", ["bld_min_dy"]), ("Reglas", "estrategia", ["bld_strategy"]),
+    ("Reglas", "benchmark", ["bld_bench"]), ("Reglas", "historial", ["bld_years"]),
+    ("Comisiones", "comisiones", list(_FEE_DEFAULTS)),
+    ("Experto", "usar estimaciones para elegir", ["bld_est_on"]),
+    ("Experto", "supuestos de la estimación", [k for k in be.UI_DEFAULTS if k != "bld_est_on"])]
+
+
+def _same(a, b) -> bool:
+    if isinstance(a, (list, tuple, set)) or isinstance(b, (list, tuple, set)):
+        return sorted(map(str, a or [])) == sorted(map(str, b or []))
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)) and not isinstance(a, bool) and not isinstance(b, bool):
+        return abs(float(a) - float(b)) < 1e-9
+    return a == b
+
+
+def _adv_changes() -> list[tuple[str, str]]:
+    """[(grupo, nombre)] de los ajustes avanzados que ya no tienen su valor de inicio (nada oculto debe cambiar el resultado sin avisar)."""
+    ss = st.session_state
+    out = [("Mercados", "% por mercado")] if ss.get("bld_profile") is None else []
+    for group, label, keys in _ADV_ITEMS:
+        if any(not _same(ss.get(k, _ADV_DEFAULTS[k]), _ADV_DEFAULTS[k]) for k in keys):
+            out.append((group, label))
+    return out
+
+
+def _reset_adv() -> None:
+    """Devuelve todos los ajustes avanzados a su valor de inicio. Si el perfil era «Personalizado» vuelve a Balanceado."""
+    ss = st.session_state
+    for k, v in _ADV_DEFAULTS.items():
+        ss[k] = copy.deepcopy(v)
+    for k in [k for k in ss if str(k).startswith("bld_fw_")]:
+        del ss[k]
+    ss["bld_search"] = ""
+    if ss.get("bld_profile") not in _RISK_PROFILES:
+        ss["bld_profile"] = "Balanceado"
+        _apply_profile()
 
 
 def _init_state() -> None:
     be.init_state()
-    st.session_state.setdefault("bld_profile", "Balanceado")
+    ss = st.session_state
+    if ss.get("bld_profile") not in _RISK_PROFILES:       # «Personalizado» (o un valor viejo) = ningún perfil elegido
+        ss["bld_profile"] = None if "bld_profile" in ss else "Balanceado"
     for m in MARKETS:
-        st.session_state.setdefault(f"bld_alloc_{m}", int(PROFILES["Balanceado"][m]))
-    st.session_state.setdefault("bld_extra", {})          # {ticker: mercado} agregados a mano
+        ss.setdefault(f"bld_alloc_{m}", int(PROFILES["Balanceado"][m]))
     # Valores iniciales por estado (no por `value=`/`default=`): así sobreviven al cambiar de página sin avisos de Streamlit
-    st.session_state.setdefault("bld_lists", ["base"])
-    for k, v in (("bld_f_sector", []), ("bld_f_ind", []), ("bld_f_cap", []), ("bld_f_liq", LIQ_STEPS[0][0]),
-                 ("bld_f_dy", 0.0), ("bld_f_types", []), ("bld_excl", []), ("bld_search", "")):
-        st.session_state.setdefault(k, v)
-    for k, v in (("bld_max_assets", 12), ("bld_max_w", 20), ("bld_strategy", "SmartCluster"), ("bld_years", 3),
-                 ("bld_cetes_auto", True), ("bld_cetes_manual", 9.0), ("bld_gbm", True), ("bld_nclusters", 4),
-                 ("bld_maxcluster", 60), ("bld_cap_ccy", "MXN"), ("bld_whole", True),
-                 ("bld_capital_mxn", 0.0), ("bld_capital_usd", 0.0), ("bld_bench", buildlab.DEFAULT_BENCH),
-                 ("bld_bench_custom", ""), ("bld_min_w", 0.0), ("bld_max_sector", 100), ("bld_max_vol", 0.0),
-                 ("bld_max_beta", 0.0), ("bld_min_dy", 0.0), ("bld_fixed", []), ("bld_fixed_w", {}),
-                 ("bld_stable", True), ("bld_mc_sc", "Neutral"), ("bld_mc_manual", 8.0), *[(f"bld_mc_lam_{k}", v) for k, v in buildlab.MC_SHARPE.items()], ("bld_mc_init", 100000.0), ("bld_mc_monthly", 0.0),
-                 ("bld_mc_goal", 0.0), ("bld_oos_years", 1), *_FEE_DEFAULTS.items()):
-        st.session_state.setdefault(k, v)
+    for k, v in (*_ADV_DEFAULTS.items(), ("bld_cap_ccy", "MXN"), ("bld_whole", True), ("bld_capital_mxn", 0.0), ("bld_capital_usd", 0.0),
+                 ("bld_cetes_manual", 9.0), ("bld_search", ""), ("bld_mc_sc", "Neutral"), ("bld_mc_manual", 8.0),
+                 *[(f"bld_mc_lam_{k}", v) for k, v in buildlab.MC_SHARPE.items()], ("bld_mc_monthly", 0.0), ("bld_mc_goal", 0.0),
+                 ("bld_oos_years", 1)):
+        ss.setdefault(k, copy.deepcopy(v))
 
 
 def _alloc() -> dict[str, int]:
@@ -251,10 +301,16 @@ def _build(cfg: dict, progress=None) -> dict:
         est_extra = {"est_inputs": {"data": {}, "failed": {}, "rate_limited": False, "from_cache": 0, "asof": str(_today_mx())},
                      "est_used": False, "est_pool": [], "est_baseline": None, "est_compare": None, "est_mu_used": {}}
     chosen, w, rets = core["chosen"], core["weights"], core["rets"]
+    lab: dict = {}                     # las crisis históricas se calculan una sola vez, aquí (en dólares); la pantalla solo las muestra
+    try:
+        betas = buildlab.asset_betas(rets, spy_r) if spy_r is not None else {}
+        lab["stress"] = buildlab.stress_all(w, fetch_history, betas)
+    except Exception as e:
+        lab["stress"], lab["stress_err"] = [], type(e).__name__
     frontier = get_constrained_frontier(chosen, rets, cfg["cetes"], cfg["max_w"], group_limits=core["gl"],
                                         mu_overrides=(core.get("mu_over") or core["overrides"]) or None, extra_limits=core["extra"])
     return {
-        **core, **est_extra, "frontier": frontier, "universe_used": list(chosen),
+        **core, **est_extra, "lab": lab, "frontier": frontier, "universe_used": list(chosen),
         "corr": rets[[t for t in chosen if t in w]].corr(), "mkt": mkt, "cfg": cfg, "fx_last": float(fx_hist.iloc[-1]),
         "built_at": str(_today_mx()), "bench": bench, "bench_r": bench_r, "spy_r": spy_r, "px": px,
         "sector_of": sector_of, "country_of": country_of, "dy_of": dy_of, "dl_failed": failed_dl, "fx": fx_hist,
@@ -269,7 +325,7 @@ def _build(cfg: dict, progress=None) -> dict:
 _RESULT_KEYS = frozenset({"weights", "stats", "rets", "chosen", "limits", "frontier", "corr", "mkt", "cfg", "bench", "bench_r",
                           "spy_r", "px", "sector_of", "country_of", "dy_of", "fx_last", "universe_used", "built_at", "mu", "overrides",
                           "violations", "vol", "extra_violations", "unavailable", "notes", "fx", "stability", "est_inputs", "est_used",
-                          "est_pool", "est_baseline", "est_compare", "est_mu_used", "mu_over"})
+                          "est_pool", "est_baseline", "est_compare", "est_mu_used", "mu_over", "lab"})
 
 
 _CFG_LABELS = {"alloc": "% por mercado", "max_assets": "máximo de activos", "max_w": "peso máximo por activo",
@@ -396,62 +452,44 @@ def _weights_table(res: dict, pv: dict | None = None) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def _render_buy_list(res: dict) -> pd.DataFrame | None:
-    section("LISTA DE COMPRA")
-    c1, c2, c3 = st.columns([1, 1.2, 1.2], vertical_alignment="bottom")
-    with c1:
-        ccy = st.radio("Capital en", ["MXN", "USD"], key="bld_cap_ccy", horizontal=True)
-    fx = fx_now() or res.get("fx_last")
-    with c2:
-        cap = st.number_input(f"Capital a invertir ({ccy})", min_value=0.0, step=1000.0 if ccy == "MXN" else 100.0,
-                              key="bld_capital_mxn" if ccy == "MXN" else "bld_capital_usd")
-    with c3:
-        whole = st.toggle("Solo títulos enteros", key="bld_whole",
-                          help="Redondea hacia abajo a títulos completos (lo habitual en la BMV). "
-                               "Apagado permite fracciones, como en brokers de EE. UU. con acciones fraccionadas.")
-    fees_cfg = _fees_ui()
+def _capital(fx_fallback: float | None = None) -> dict:
+    """Lo que se va a invertir (Paso 1): en su moneda, en pesos y en dólares, al tipo de cambio vigente (`fx_fallback` si Yahoo falla ahora)."""
+    ss = st.session_state
+    ccy = ss.get("bld_cap_ccy", "MXN")
+    cap = float(ss.get("bld_capital_mxn" if ccy == "MXN" else "bld_capital_usd") or 0.0)
+    fx = fx_now() or fx_fallback
+    return {"ccy": ccy, "cap": cap, "fx": fx, "cap_mxn": cap if ccy == "MXN" else (cap * fx if fx else None),
+            "cap_usd": cap if ccy == "USD" else (cap / fx if fx else None)}
+
+
+def _buy_plan(res: dict) -> dict:
+    """Qué se compra con el monto del Paso 1. `status`: ok | nofx | nocap | empty | noprice. Aquí solo se calcula; `_render_buy_list` lo muestra."""
+    cp = _capital(res.get("fx_last"))
+    plan: dict = {"cp": cp, "status": "ok"}
+    if not cp["fx"]:
+        return {**plan, "status": "nofx"}
+    if cp["cap"] <= 0:
+        return {**plan, "status": "nocap"}
+    whole = bool(st.session_state.get("bld_whole", True))
+    fees_cfg = _fees_from_state()
     use_fees = fees_mod.active(fees_cfg)
-    if not fx:
-        st.error("No hay tipo de cambio USD/MXN disponible para convertir el capital. Intenta de nuevo en unos minutos.")
-        return None
-    cap_usd = cap / fx if ccy == "MXN" else cap
-    cap_mxn = cap if ccy == "MXN" else cap * fx
-    st.caption(f"Tipo de cambio usado: {fx:,.4f} MXN por USD  ·  {_fmt_money(cap_mxn, 'MXN')} ≈ {_fmt_money(cap_usd, 'USD')}"
-               .replace("$", "\\$"))      # sin escapar, Streamlit lee «$…$» como fórmula y se comen los montos
-    if cap <= 0:
-        st.info("Indica el capital para ver cuántos títulos comprar de cada activo.")
-        return None
+    fx, cap_usd, cap_mxn = cp["fx"], cp["cap_usd"], cp["cap_mxn"]
     prices = fetch_live_prices(tuple(sorted(res["weights"])))
     bl = buy_list(res["weights"], prices, cap_usd, fx, res["mkt"], whole_shares=whole, fees=fees_cfg if use_fees else None,
                   limits=res["limits"], max_w=res["cfg"]["max_w"])
+    plan.update(whole=whole, use_fees=use_fees)
     if bl.empty:
-        return None
-    no_px = bl[bl["Precio"].isna()]["Ticker"].tolist()
-    if no_px:
-        st.warning("Sin precio actual para: **" + ", ".join(no_px) + "** (no entran en la lista de compra).")
+        return {**plan, "status": "empty"}
+    plan["no_px"] = bl[bl["Precio"].isna()]["Ticker"].tolist()
     ok = bl.dropna(subset=["Precio"])
     if ok.empty:
-        st.error("No se pudo obtener el precio actual de ningún activo (Yahoo no respondió). Intenta de nuevo en unos minutos.")
-        return None
+        return {**plan, "status": "noprice"}
     if use_fees:
         spent_usd, spent_mxn = float(ok["Total USD"].sum()), float(ok["Total MXN"].sum())     # con comisiones
         fee_usd, fee_mxn = float(ok["Comisión USD"].sum()), float(ok["Comisión MXN"].sum())
     else:
         spent_usd, spent_mxn = float(ok["Monto USD"].sum()), float(ok["Monto MXN"].sum())
-    ks = st.columns(4 if use_fees else 3)
-    _m = _fmt_card if use_fees else _fmt_money           # con 4 tarjetas los montos van sin centavos para que no se corten
-    with ks[0]:
-        kpi_card("Capital", _m(cap_mxn, "MXN"), f"≈ {_fmt_money(cap_usd, 'USD')}", accent=C_BLUE)
-    with ks[1]:
-        kpi_card("Total a comprar" if not use_fees else "Total con comisión", _m(spent_mxn, "MXN"),
-                 f"≈ {_fmt_money(spent_usd, 'USD')}", accent=C_GREEN)
-    if use_fees:
-        with ks[2]:
-            kpi_card("Comisiones", _m(fee_mxn, "MXN"), f"≈ {_fmt_money(fee_usd, 'USD')} · {fee_mxn / cap_mxn:.2%} del capital",
-                     accent=C_ORANGE)
-    with ks[-1]:
-        kpi_card("Sobrante", _m(max(cap_mxn - spent_mxn, 0.0), "MXN"),
-                 f"≈ {_fmt_money(max(cap_usd - spent_usd, 0.0), 'USD')}", accent=C_GOLD)
+        fee_usd = fee_mxn = 0.0
     rw, rmsgs = realized_check(ok, res["mkt"], res["limits"], res["cfg"]["max_w"])
     ms = float((res["cfg"].get("extra") or {}).get("max_sector", 1.0))
     if ms < 1 and rw:            # tope por sector del usuario, medido sobre lo que realmente se compra
@@ -459,19 +497,60 @@ def _render_buy_list(res: dict) -> pd.DataFrame | None:
         for t, sec in buildlab.sector_groups(list(rw), res["sector_of"]).items():
             acc[sec] = acc.get(sec, 0.0) + rw[t]
         rmsgs += [f"sector {sec} pesa {v:.1%} (máximo {ms:.0%})" for sec, v in acc.items() if v > ms + 2e-3]
+    hint = ""
+    if rmsgs and whole:
+        mc = min_capital_for_limits(res["weights"], prices, fx, res["mkt"], res["limits"], res["cfg"]["max_w"],
+                                    fees=fees_cfg if use_fees else None, start_usd=max(cap_usd, 1.0))
+        hint = (f"Con títulos enteros los límites se cumplen a partir de aproximadamente **{_fmt_money(mc * fx, 'MXN')}** "
+                f"(≈ {_fmt_money(mc, 'USD')}). " if mc else
+                "Con títulos enteros no se cumplen los límites ni subiendo mucho el capital (algún activo cuesta demasiado "
+                "para su peso). ")
+    return {**plan, "ok": ok, "spent_usd": spent_usd, "spent_mxn": spent_mxn, "fee_usd": fee_usd, "fee_mxn": fee_mxn,
+            "left_mxn": max(cap_mxn - spent_mxn, 0.0), "left_usd": max(cap_usd - spent_usd, 0.0), "rw": rw, "rmsgs": rmsgs,
+            "hint": hint, "n_buy": int((ok["Títulos"] > 0).sum())}
+
+
+def _render_buy_list(res: dict, plan: dict) -> None:
+    section("LISTA DE COMPRA")
+    st.toggle("Solo títulos enteros", key="bld_whole",
+              help="Redondea hacia abajo a títulos completos (lo habitual en la BMV). "
+                   "Apagado permite fracciones, como en brokers de EE. UU. con acciones fraccionadas.")
+    cp, status = plan["cp"], plan["status"]
+    if status == "nofx":
+        st.error("No hay tipo de cambio USD/MXN disponible para convertir el capital. Intenta de nuevo en unos minutos.")
+        return
+    if status == "nocap":
+        st.info("Indica cuánto vas a invertir en el Paso 1 (arriba) para ver cuántos títulos comprar de cada activo.")
+        return
+    st.caption(f"Tipo de cambio usado: {cp['fx']:,.4f} MXN por USD  ·  {_fmt_money(cp['cap_mxn'], 'MXN')} ≈ {_fmt_money(cp['cap_usd'], 'USD')}"
+               .replace("$", "\\$"))      # sin escapar, Streamlit lee «$…$» como fórmula y se comen los montos
+    if status == "empty":
+        return
+    if plan.get("no_px"):
+        st.warning("Sin precio actual para: **" + ", ".join(plan["no_px"]) + "** (no entran en la lista de compra).")
+    if status == "noprice":
+        st.error("No se pudo obtener el precio actual de ningún activo (Yahoo no respondió). Intenta de nuevo en unos minutos.")
+        return
+    ok, use_fees, whole, rw, rmsgs = plan["ok"], plan["use_fees"], plan["whole"], plan["rw"], plan["rmsgs"]
+    cap_mxn, cap_usd = cp["cap_mxn"], cp["cap_usd"]
+    ks = st.columns(4 if use_fees else 3)
+    _m = _fmt_card if use_fees else _fmt_money           # con 4 tarjetas los montos van sin centavos para que no se corten
+    with ks[0]:
+        kpi_card("Capital", _m(cap_mxn, "MXN"), f"≈ {_fmt_money(cap_usd, 'USD')}", accent=C_BLUE)
+    with ks[1]:
+        kpi_card("Total a comprar" if not use_fees else "Total con comisión", _m(plan["spent_mxn"], "MXN"),
+                 f"≈ {_fmt_money(plan['spent_usd'], 'USD')}", accent=C_GREEN)
+    if use_fees:
+        with ks[2]:
+            kpi_card("Comisiones", _m(plan["fee_mxn"], "MXN"),
+                     f"≈ {_fmt_money(plan['fee_usd'], 'USD')} · {plan['fee_mxn'] / cap_mxn:.2%} del capital", accent=C_ORANGE)
+    with ks[-1]:
+        kpi_card("Sobrante", _m(plan["left_mxn"], "MXN"), f"≈ {_fmt_money(plan['left_usd'], 'USD')}", accent=C_GOLD)
     if rmsgs:
-        hint = ""
-        if whole:
-            mc = min_capital_for_limits(res["weights"], prices, fx, res["mkt"], res["limits"], res["cfg"]["max_w"],
-                                        fees=fees_cfg if use_fees else None, start_usd=max(cap_usd, 1.0))
-            hint = (f"Con títulos enteros los límites se cumplen a partir de aproximadamente **{_fmt_money(mc * fx, 'MXN')}** "
-                    f"(≈ {_fmt_money(mc, 'USD')}). " if mc else
-                    "Con títulos enteros no se cumplen los límites ni subiendo mucho el capital (algún activo cuesta demasiado "
-                    "para su peso). ")
         st.warning("⚠️ **Con este capital NO es posible cumplir todos tus límites**" +
                    (" (ya se repartió el sobrante hacia los activos más por debajo de su peso, sin pasar el capital ni los topes)"
                     if whole else "") + ":\n- " + "\n- ".join(rmsgs).replace("$", "\\$") +
-                   "\n\n" + hint.replace("$", "\\$") + "Sube el capital, apaga «Solo títulos enteros» si tu broker permite "
+                   "\n\n" + plan["hint"].replace("$", "\\$") + "Sube el capital, apaga «Solo títulos enteros» si tu broker permite "
                    "fracciones, o acepta la diferencia.")
     elif rw:
         st.caption("✅ Los pesos reales de esta lista, ya redondeados, cumplen los límites por mercado y el peso máximo por activo.")
@@ -507,7 +586,6 @@ def _render_buy_list(res: dict) -> pd.DataFrame | None:
     })
     st.download_button("⬇️ Descargar lista de compra (.csv)", data=csv.to_csv(index=False),
                        file_name=f"construir_{_today_mx():%Y%m%d}.csv", mime="text/csv", key="bld_dl")
-    return bl
 
 
 def _actions(res: dict) -> None:
@@ -584,9 +662,7 @@ def _render_stability(res: dict) -> None:
     """Indicador de estabilidad: qué tanto cambiaría el portafolio con otras fechas de corte y ventanas."""
     stb = res.get("stability") or {}
     if not stb:
-        if not res["cfg"].get("stable"):
-            st.caption("Estabilización apagada (Opciones avanzadas): el resultado sale de una sola corrida, así que mover unos días la fecha "
-                       "o quitar un activo del universo puede cambiarlo bastante.")
+        st.caption("Este resultado sale de una sola corrida: mover unos días la fecha o quitar un activo del universo puede cambiarlo bastante.")
         return
     acc = {"Alta": C_GREEN, "Media": C_GOLD, "Baja": C_RED}[stb["label"]]
     c1, c2, c3 = st.columns([1, 1, 2.2], vertical_alignment="center")
@@ -596,21 +672,18 @@ def _render_stability(res: dict) -> None:
         if stb.get("sel_overall") is not None:
             kpi_card("Consistencia al elegir", f"{stb['sel_overall']:.0%}", "cortes en que se elegiría cada activo", accent=C_BLUE)
     with c3:
-        st.caption(f"Se repitió la optimización con {stb['n_runs']} combinaciones de fecha de corte y ventana (los mismos activos). "
-                   f"**Estabilidad** = 100 % menos lo que cambia el portafolio, en promedio, entre una corrida y el resultado "
-                   f"(el peor caso mueve {stb['turnover_max']:.0%} del portafolio). Alta ≥ 85 %, Media ≥ 70 %. En la tabla, cada activo trae "
-                   "el rango de su peso entre corridas y en qué parte de los cortes lo habría elegido el puntaje.")
+        st.caption(f"Se repitió la optimización con {stb['n_runs']} combinaciones de fecha de corte y ventana (los mismos activos).",
+                   help=f"**Estabilidad** = 100 % menos lo que cambia el portafolio, en promedio, entre una corrida y el resultado "
+                        f"(el peor caso mueve {stb['turnover_max']:.0%} del portafolio). Alta ≥ 85 %, Media ≥ 70 %. En la tabla, cada activo trae "
+                        "el rango de su peso entre corridas y en qué parte de los cortes lo habría elegido el puntaje.")
 
 
-def _render_summary(res: dict) -> None:
+def _render_summary(res: dict, pv: dict | None) -> None:
+    """Pestaña «Resumen»: la cifra histórica de referencia, el riesgo, la estabilidad y la tabla de pesos (las tarjetas de lo esperado
+    ya van arriba, en el resultado)."""
     ret, vol, sharpe = res["stats"]
     cfg = res["cfg"]
-    pv = be.portfolio_view(res)
     hret = res.get("hist_stats", res["stats"])[0]       # retorno solo-historial (si se eligió con estimaciones, `ret` ya las trae)
-    if pv:      # cifra principal: rendimiento esperado por análisis (12 m, en pesos); el histórico queda como referencia
-        be.headline_cards(pv)
-        st.caption(f"Confianza **{pv['port']['level']}** · es un escenario con supuestos, no un pronóstico (detalle en la pestaña «Rendimiento esperado»). "
-                   "Abajo, el histórico queda como referencia.")
     k1, k2, k3, k4 = st.columns(4)
     with k1:
         kpi_card("Histórico (referencia)" if pv else "Retorno esperado", f"{hret:.1%}",
@@ -621,8 +694,8 @@ def _render_summary(res: dict) -> None:
         kpi_card("Sharpe", f"{sharpe:.2f}", f"vs. CETES {cfg['cetes']:.2%}", accent=C_BLUE)
     with k4:
         kpi_card("Activos", f"{len(res['weights'])}", f"{sum(1 for m in res['by_market'] if res['by_market'][m])} mercados")
-    st.caption("El retorno histórico es la estimación del optimizador con el historial (ya recortada hacia abajo), en pesos. "
-               "Sirve para comparar opciones entre sí; para ver qué tan bien funciona el método, usa la pestaña «Fuera de muestra».")
+    st.caption("El retorno histórico es la estimación del optimizador con el historial (ya recortada hacia abajo), en pesos.",
+               help="Sirve para comparar opciones entre sí; para ver qué tan bien funciona el método, usa «¿Funciona?» → «Fuera de muestra».")
     if res["overrides"]:
         st.caption("🏦 Retorno fijado por la regla GBM (CETES " + f"{cfg['cetes']:.2%}" + "): " +
                    ", ".join(f"{t} {v:.2%}" for t, v in res["overrides"].items()))
@@ -635,50 +708,135 @@ def _render_summary(res: dict) -> None:
                  column_config={c: st.column_config.NumberColumn(c, format="%.1f%%") for c in pct_cols})
 
 
-def _render_result(res: dict) -> None:
-    for n in res.get("notes", []):
-        st.caption("ℹ️ " + n)
-    if res["violations"]:
-        st.error("No se lograron cumplir los límites por mercado:\n- " + "\n- ".join(res["violations"]) +
-                 "\n\nAjusta los % por mercado, el peso máximo por activo o el número de activos y vuelve a construir.")
-    if res.get("extra_violations"):
-        st.warning("No se pudieron cumplir todos tus ajustes (probablemente se contradicen entre sí o con los límites por mercado):\n- "
-                   + "\n- ".join(res["extra_violations"]) + "\n\nEl resultado es lo más cercano posible; revisa los ajustes si no te sirve.")
-    section("RESULTADO")
-    gone = res.get("unavailable") or {}
-    if gone:
-        with st.expander(f"⚠️ {len(gone)} activo(s) del universo no se pudieron usar"):
-            st.caption("No se detuvo la construcción: se siguió con el resto. Motivos:")
+def _plan_sentence(res: dict, plan: dict) -> str:
+    """Una frase: cuántos activos se compran, cuánto se invierte y cuánto sobra."""
+    n_tot = len(res["weights"])
+    if plan["status"] == "ok":
+        n_buy = plan["n_buy"]
+        assets = f"**{n_tot} activos**" if n_buy >= n_tot else f"**{n_buy} de los {n_tot} activos**"
+        txt = (f"Con **{_fmt_money(plan['cp']['cap_mxn'], 'MXN')}** compras {assets}: se invierten "
+               f"**{_fmt_money(plan['spent_mxn'], 'MXN')}**" + (" (con comisiones)" if plan["use_fees"] else "") +
+               f" y sobran **{_fmt_money(plan['left_mxn'], 'MXN')}**.")
+        if n_buy < n_tot:
+            txt += " Los demás no alcanzan para comprar 1 título con ese monto."
+    elif plan["status"] == "nocap":
+        txt = f"El portafolio tiene **{n_tot} activos**. Indica cuánto vas a invertir (Paso 1, arriba) para ver cuánto comprar de cada uno."
+    else:
+        txt = f"El portafolio tiene **{n_tot} activos**."
+    return txt.replace("$", "\\$")
+
+
+def _worst_crisis(res: dict) -> dict | None:
+    ok = [r for r in ((res.get("lab") or {}).get("stress") or []) if r.get("ok")]
+    return min(ok, key=lambda r: r["portfolio"]) if ok else None
+
+
+def _render_cards(res: dict, pv: dict | None) -> None:
+    """Esperado a 12 meses · año malo · peor crisis."""
+    c = st.columns(3)
+    if pv:
+        p = pv["port"]
+        money = p.get("money") or {}
+        with_cap = f"con {be._mxn(pv['cap'])}" if pv["cap_user"] else f"por cada {be._mxn(pv['cap'])}"
+        with c[0]:
+            kpi_card("Esperado a 12 meses", be._pct(p["mu"]), f"{be._mxn(money['mu'])} {with_cap}" if money else "por análisis · en pesos",
+                     accent=C_GREEN if p["mu"] > 0 else C_RED)
+        with c[1]:
+            kpi_card("Año malo (1 de cada 10)", be._pct(p["low"]), be._mxn(money["low"]) if money else "", accent=C_RED)
+    else:
+        hret = res.get("hist_stats", res["stats"])[0]
+        with c[0]:
+            kpi_card("Histórico (referencia)", f"{hret:.1%}", "sin estimación por análisis · no es pronóstico", accent=C_MUTED)
+        with c[1]:
+            kpi_card("Año malo (1 de cada 10)", "—", "sin estimación por análisis", accent=C_MUTED)
+    w = _worst_crisis(res)
+    with c[2]:
+        if w:
+            kpi_card("Peor crisis", be._pct(w["portfolio"]), f"{w['name']} · en dólares · S&P 500 {be._pct(w['bench'])}",
+                     accent=C_RED if w["portfolio"] < 0 else C_GREEN)
+        else:
+            kpi_card("Peor crisis", "—", "no se pudo calcular (ver Riesgo → Estrés)", accent=C_MUTED)
+    st.caption("Escenarios con supuestos, no pronósticos.",
+               help="Esperado y año malo: estimación por análisis a 12 meses, en pesos (año malo = 1 de cada 10 años sale peor que eso). "
+                    "Peor crisis: lo que habría pasado con estos pesos en la peor de las crisis históricas que usa la app, medido en "
+                    "dólares; se calcula al construir.")
+
+
+def _render_build_notes(res: dict) -> None:
+    notes, gone = res.get("notes", []), res.get("unavailable") or {}
+    if not notes and not gone:
+        return
+    with st.expander(f"Avisos de la construcción ({len(notes) + (1 if gone else 0)})"):
+        for n in notes:
+            st.caption("ℹ️ " + n)
+        if gone:
+            st.caption(f"⚠️ {len(gone)} activo(s) del universo no se pudieron usar (no se detuvo la construcción; se siguió con el resto):")
             st.dataframe(pd.DataFrame({"Ticker": list(gone), "Motivo": list(gone.values())}), hide_index=True,
                          width="stretch", height=min(35 * (len(gone) + 1) + 3, 280))
-    tabs = st.tabs(["Resumen", "Rendimiento esperado", "Reparto", "Métricas", "Historial", "Frontera y correlación", "Monte Carlo",
-                    "Estrés", "Fuera de muestra", "Estrategias"])
-    with tabs[0]:
-        _render_summary(res)
-    with tabs[1]:
-        be.render_tab(res)
-    with tabs[2]:
-        ba.render_split(res, _render_market_chart)
-    with tabs[3]:
-        ba.render_metrics(res)
-    with tabs[4]:
-        ba.render_history(res)
-    with tabs[5]:
-        _render_frontier(res)
-        _render_corr(res)
-    with tabs[6]:
-        ba.render_montecarlo(res)
-    with tabs[7]:
-        ba.render_stress(res)
-    with tabs[8]:
-        ba.render_oos(res)
-        if res.get("est_used"):
-            st.caption("ℹ️ Esta prueba usa solo el historial: los precios objetivo de analistas de fechas pasadas no existen, así que el "
-                       "método por análisis no se puede probar hacia atrás.")
-    with tabs[9]:
-        ba.render_compare(res)
-    _render_buy_list(res)
-    _actions(res)
+
+
+def _render_analysis(res: dict, pv: dict | None, cap_mxn: float | None) -> None:
+    with st.expander("Ver análisis", expanded=False):
+        t_perf, t_comp, t_risk, t_ok = st.tabs(["Rendimiento", "Composición", "Riesgo", "¿Funciona?"])
+        with t_perf:
+            s_sum, s_est, s_mc = st.tabs(["Resumen", "Rendimiento esperado", "Monte Carlo"])
+            with s_sum:
+                _render_summary(res, pv)
+            with s_est:
+                be.render_tab(res)
+            with s_mc:
+                ba.render_montecarlo(res, cap_mxn or 0.0)
+        with t_comp:
+            s_split, s_front = st.tabs(["Reparto", "Frontera y correlación"])
+            with s_split:
+                ba.render_split(res, _render_market_chart)
+            with s_front:
+                _render_frontier(res)
+                _render_corr(res)
+        with t_risk:
+            s_met, s_hist, s_stress = st.tabs(["Métricas", "Historial", "Estrés"])
+            with s_met:
+                ba.render_metrics(res)
+            with s_hist:
+                ba.render_history(res)
+            with s_stress:
+                ba.render_stress(res)
+        with t_ok:
+            s_oos, s_cmp = st.tabs(["Fuera de muestra", "Estrategias"])
+            with s_oos:
+                ba.render_oos(res)
+                if res.get("est_used"):
+                    st.caption("ℹ️ Esta prueba usa solo el historial: los precios objetivo de analistas de fechas pasadas no existen, así que el "
+                               "método por análisis no se puede probar hacia atrás.")
+            with s_cmp:
+                ba.render_compare(res)
+
+
+def _render_result(res: dict) -> None:
+    # Cada bloque va en su propio contenedor: Streamlit reconoce los elementos por su posición, así que si un aviso aparece o desaparece
+    # arriba (p. ej. al cambiar el monto), «Ver análisis» y sus pestañas NO deben moverse de lugar ni cerrarse.
+    c_warn, c_head, c_buy, c_act, c_notes, c_an = (st.container() for _ in range(6))
+    with c_warn:
+        if res["violations"]:
+            st.error("No se lograron cumplir los límites por mercado:\n- " + "\n- ".join(res["violations"]) +
+                     "\n\nAjusta los % por mercado, el peso máximo por activo o el número de activos y vuelve a construir.")
+        if res.get("extra_violations"):
+            st.warning("No se pudieron cumplir todos tus ajustes (probablemente se contradicen entre sí o con los límites por mercado):\n- "
+                       + "\n- ".join(res["extra_violations"]) + "\n\nEl resultado es lo más cercano posible; revisa los ajustes si no te sirve.")
+    pv = be.portfolio_view(res)
+    plan = _buy_plan(res)
+    with c_head:
+        section("RESULTADO")
+        st.markdown(_plan_sentence(res, plan))
+        _render_cards(res, pv)
+    with c_buy:
+        _render_buy_list(res, plan)
+    with c_act:
+        _actions(res)
+    with c_notes:
+        _render_build_notes(res)
+    with c_an:
+        _render_analysis(res, pv, plan["cp"]["cap_mxn"])
 
 
 # ─────────────────────────────────────────────────────────────
@@ -692,9 +850,8 @@ def _universe_ui(cat: dict) -> None:
         return
     labels = {k: cat["lists"][k]["label"] for k in LIST_ORDER_KEYS if k in cat["lists"]}
     st.multiselect("Listas a usar", list(labels), format_func=lambda k: f"{labels[k]} ({len(cat['lists'][k]['tickers'])})",
-                   key="bld_lists", help="Cada lista es una foto guardada en el repositorio: construir no consulta "
+                   key="bld_lists", help=f"Cada lista es una foto guardada el {cat['date']}: construir no consulta "
                                          "ninguna página externa para saber qué hay en el universo.")
-    st.caption(f"Listas guardadas el **{cat['date']}**. Para refrescarlas: `python tools/build_universe.py`.")
     try:
         from datetime import date as _d
         age = (_d.today() - _d.fromisoformat(cat["date"])).days
@@ -757,175 +914,236 @@ def _universe_ui(cat: dict) -> None:
     if warn_us:
         st.warning("Agregaste con .MX a mercados de EE. UU./cripto: " + ", ".join(warn_us) +
                    ". Un activo de EE. UU. se compra en dólares con su ticker original; revísalo.")
-    st.markdown("**Cambios respecto al universo original (`Bueno.py`)**")
-    for t, (why, rep) in STALE.items():
-        st.caption(f"• `{t}` → " + (f"`{rep}` ({why})" if rep else f"fuera ({why})"))
-    if cat["no_data"]:
-        st.caption("Sin datos en Yahoo al generar las listas (no incluidos): " + ", ".join(cat["no_data"]))
 
 
-def tab_builder() -> None:
-    _init_state()
-    section("1 · MERCADOS Y PERFIL")
-    st.caption("Elige cuánto de tu portafolio va a cada mercado. Cada mercado se mueve dentro de una banda alrededor de su "
-               "objetivo (30 % del objetivo, entre 1.5 y 4 puntos) para que el optimizador tenga holgura.")
-    st.radio("Perfil", _PROFILE_NAMES, key="bld_profile", horizontal=True, on_change=_apply_profile)
-    cols = st.columns(len(MARKETS))
-    for c, m in zip(cols, MARKETS):
-        with c:
-            st.number_input(MARKET_LABELS[m], min_value=0, max_value=100, step=5, key=f"bld_alloc_{m}",
-                            on_change=_alloc_edited)
-    alloc = _alloc()
-    total = alloc_total(alloc)
-    limits = market_limits(alloc)
-    ok_total = abs(total - 100) < 1e-9
-    st.markdown(
-        f"<div style='font-size:0.78rem;color:{C_GREEN if ok_total else C_ORANGE};'>Total asignado: <b>{total:.0f}%</b>"
-        + ("" if ok_total else " — debe sumar exactamente 100%") + "</div>", unsafe_allow_html=True)
-    if limits:
-        st.caption("Bandas: " + " · ".join(f"{MARKET_LABELS[m]} {lo:.1%}–{hi:.1%}" for m, (lo, hi) in limits.items()))
+def _fixed_ui(tickers: list[str]) -> dict[str, float]:
+    """Activos fijos: siempre en el portafolio, con peso fijo. Devuelve {ticker: fracción}."""
+    fx_opts = sorted(set(tickers))
+    st.session_state["bld_fixed"] = [t for t in (st.session_state.get("bld_fixed") or []) if t in fx_opts]
+    st.markdown("**Activos fijos**")
+    fixed_sel = st.multiselect("Siempre en el portafolio, con peso fijo", fx_opts, key="bld_fixed",
+                               help="Entran aunque el puntaje no los elija y cuentan dentro del máximo de activos.")
+    fixed_w = dict(st.session_state.get("bld_fixed_w") or {})
+    fixed: dict[str, float] = {}
+    if fixed_sel:
+        fcols = st.columns(min(len(fixed_sel), 4))
+        for i, t in enumerate(fixed_sel):
+            with fcols[i % len(fcols)]:
+                fixed[t] = st.number_input(f"{t} (%)", min_value=0.5, max_value=100.0, step=0.5,
+                                           value=float(fixed_w.get(t, 5.0)), key=f"bld_fw_{t}")
+    st.session_state["bld_fixed_w"] = {**fixed_w, **fixed}
+    return {t: v / 100 for t, v in fixed.items()}
 
-    section("2 · UNIVERSO")
+
+def _cetes_banxico() -> tuple[float | None, str]:
+    token = st.session_state.get("banxico_token") or _load_banxico_token()
+    return fetch_cetes_checked(token or "")
+
+
+def _advanced_ui(cetes: float, cetes_real: float | None, cetes_date: str) -> dict:
+    """Todo lo que no es monto ni riesgo, por tema. Devuelve lo que necesita la construcción."""
+    ss = st.session_state
     cat = load_catalog()
-    with st.expander("Elegir listas, filtrar y agregar activos", expanded=False):
+    t_mkt, t_act, t_rul, t_fee, t_exp = st.tabs(["Mercados", "Activos", "Reglas", "Comisiones", "Experto"])
+    with t_mkt:
+        cols = st.columns(len(MARKETS))
+        for c, m in zip(cols, MARKETS):
+            with c:
+                st.number_input(MARKET_LABELS[m] + " (%)", min_value=0, max_value=100, step=5, key=f"bld_alloc_{m}",
+                                on_change=_alloc_edited)
+        alloc = _alloc()
+        total = alloc_total(alloc)
+        limits = market_limits(alloc)
+        ok_total = abs(total - 100) < 1e-9
+        st.markdown(
+            f"<div style='font-size:0.78rem;color:{C_GREEN if ok_total else C_ORANGE};'>Total asignado: <b>{total:.0f}%</b>"
+            + ("" if ok_total else " — debe sumar exactamente 100%") + "</div>", unsafe_allow_html=True)
+        if limits:
+            st.caption("Bandas: " + " · ".join(f"{MARKET_LABELS[m]} {lo:.1%}–{hi:.1%}" for m, (lo, hi) in limits.items()),
+                       help="Cada mercado se mueve dentro de una banda alrededor de su objetivo (30 % del objetivo, entre 1.5 y 4 puntos) "
+                            "para que el optimizador tenga holgura. Si cambias un %, el perfil pasa a «Personalizado».")
+    with t_act:
         _universe_ui(cat)
-    tickers, mkt = _universe_selection()
-    by_m = {m: sum(1 for t in tickers if mkt.get(t) == m) for m in MARKETS}
-    st.caption(f"**{len(tickers):,} activos** en el universo · " + " · ".join(f"{MARKET_LABELS[m]} {n}" for m, n in by_m.items()))
-    empty = [MARKET_LABELS[m] for m in MARKETS if alloc.get(m, 0) > 0 and by_m[m] == 0]
-    if empty:
-        st.warning("Tienes porcentaje asignado a mercados sin ningún activo en el universo: **" + ", ".join(empty) +
-                   "**. Agrega listas o quita filtros.")
-
-    section("3 · PARÁMETROS")
-    p1, p2, p3 = st.columns(3, gap="large")
-    with p1:
-        max_assets = st.slider("Máximo de activos", 5, 40, key="bld_max_assets",
-                               help="Se reparten entre los mercados en proporción a su peso (mínimo 1 por mercado).")
-        max_w = st.slider("Peso máximo por activo (%)", 5, 50, key="bld_max_w") / 100
-    with p2:
-        strategy = st.selectbox("Estrategia", STRATEGIES, key="bld_strategy", format_func=lambda s: _STRAT_LABEL.get(s, s))
-        years = st.slider("Historial (años)", 1, 10, key="bld_years",
-                          help="Cuántos años de precios se usan para elegir y optimizar. Más años = más estable, pero "
-                               "deja fuera a los activos jóvenes.")
-        bench_sel = st.selectbox("Benchmark", list(buildlab.BENCHMARKS) + ["Otro…"], key="bld_bench",
-                                 format_func=lambda k: buildlab.BENCHMARKS.get(k, "Otro ticker…"),
-                                 help="Contra qué se comparan beta, alfa, tracking error y las gráficas. Se compara en pesos.")
-        if bench_sel == "Otro…":
-            bench = st.text_input("Ticker del benchmark", key="bld_bench_custom", placeholder="Ej. IVV (mejor un ETF)").strip().upper() \
-                or buildlab.DEFAULT_BENCH
-        else:
-            bench = bench_sel
-    with p3:
-        token = st.session_state.get("banxico_token") or _load_banxico_token()
-        real, fecha = fetch_cetes_checked(token or "")
-        use_real = False
-        if real is not None:
-            use_real = st.toggle(f"Usar CETES 28d de Banxico ({real:.2%}, {fecha})", key="bld_cetes_auto")
-        else:
-            st.warning("No pude obtener CETES de Banxico (falta el token o Banxico no respondió). Captura la tasa tú: "
-                       "se usa como tasa libre de riesgo y para los fondos GBM.")
-        if use_real:
-            cetes, cetes_src = float(real), "banxico"
-        else:
-            cetes = st.number_input("CETES 28d (% anual)", min_value=0.0, max_value=30.0, step=0.05,
-                                    key="bld_cetes_manual") / 100
-            cetes_src = "manual"
-        gbm_on = st.toggle("Fondos GBM: retorno ligado a CETES", key="bld_gbm",
-                           help="GBMRETOBF = CETES+1 %, GBMGUBLBF = CETES, GBMPDEUB = CETES+0.5 %, GBMDINTBM = 5 % fijo. "
-                                "Pisa el retorno estimado con el histórico (que en fondos de deuda no sirve).")
-    with st.expander("Opciones avanzadas"):
-        n_clusters = st.slider("Grupos de activos parecidos", 2, 8, key="bld_nclusters")
-        max_cluster_w = st.slider("Peso máximo por grupo (%)", 20, 100, key="bld_maxcluster",
-                                  help="Solo con la estrategia Equilibrada.") / 100
-        stable = st.toggle("Estabilizar el resultado", key="bld_stable",
-                           help="Elige con el promedio del puntaje en 4 fechas de corte y promedia los pesos de 8 optimizaciones "
-                                "(4 cortes × 2 ventanas) de esos mismos activos. Así mover unos días la fecha, o quitar un activo "
-                                "del universo, cambia mucho menos el portafolio. Respeta igual los límites y el máximo de activos. "
-                                "Apágalo para ver el resultado de una sola corrida.")
-    with st.expander("Ajustes de límites (peso mínimo, sector, volatilidad, beta, dividendo, activos fijos)"):
-        st.caption("Todos son opcionales y están apagados por defecto. Si dos ajustes se contradicen (por ejemplo, "
-                   "dividendo alto y beta baja), el resultado te avisa cuál no se pudo cumplir.")
-        e1, e2, e3 = st.columns(3, gap="large")
-        with e1:
+        tickers, mkt = _universe_selection()
+        by_m = {m: sum(1 for t in tickers if mkt.get(t) == m) for m in MARKETS}
+        st.caption(f"**{len(tickers):,} activos** en el universo · " + " · ".join(f"{MARKET_LABELS[m]} {n}" for m, n in by_m.items()))
+        fixed = _fixed_ui(tickers)
+    with t_rul:
+        r1, r2, r3 = st.columns(3, gap="large")
+        with r1:
+            max_assets = st.slider("Máximo de activos", 5, 40, key="bld_max_assets",
+                                   help="Se reparten entre los mercados en proporción a su peso (mínimo 1 por mercado).")
+            max_w = st.slider("Peso máximo por activo (%)", 5, 50, key="bld_max_w") / 100
             min_w = st.slider("Peso mínimo por activo (%)", 0.0, 10.0, step=0.5, key="bld_min_w",
                               help="Cada activo elegido recibe al menos este peso (0 = sin mínimo).")
+        with r2:
             max_sector = st.slider("Máximo por sector (%)", 10, 100, step=5, key="bld_max_sector",
                                    help="Tope a la suma de las acciones de un mismo sector (100 = sin tope). Los ETF no cuentan: "
                                         "ya son diversificados.")
-        with e2:
             max_vol = st.number_input("Volatilidad máxima del portafolio (% anual)", min_value=0.0, max_value=80.0, step=1.0,
                                       key="bld_max_vol", help="0 = sin límite. Se mide en pesos con la covarianza estimada.")
             max_beta = st.number_input("Beta máxima contra el benchmark", min_value=0.0, max_value=3.0, step=0.1,
                                        key="bld_max_beta", help="0 = sin límite.")
-        with e3:
             min_dy = st.number_input("Dividendo mínimo del portafolio (% anual)", min_value=0.0, max_value=15.0, step=0.5,
                                      key="bld_min_dy", help="Suma ponderada del rendimiento por dividendo de los últimos 12 meses "
                                                            "(0 = sin mínimo). Es un dato pasado, no una promesa.")
-        fx_opts = sorted(set(tickers))
-        st.session_state["bld_fixed"] = [t for t in (st.session_state.get("bld_fixed") or []) if t in fx_opts]
-        fixed_sel = st.multiselect("Activos fijos (siempre en el portafolio, con peso fijo)", fx_opts, key="bld_fixed")
-        fixed_w = dict(st.session_state.get("bld_fixed_w") or {})
-        fixed: dict[str, float] = {}
-        if fixed_sel:
-            fcols = st.columns(min(len(fixed_sel), 4))
-            for i, t in enumerate(fixed_sel):
-                with fcols[i % len(fcols)]:
-                    fixed[t] = st.number_input(f"{t} (%)", min_value=0.5, max_value=100.0, step=0.5,
-                                               value=float(fixed_w.get(t, 5.0)), key=f"bld_fw_{t}")
-        st.session_state["bld_fixed_w"] = {**fixed_w, **fixed}
+        with r3:
+            strategy = st.selectbox("Estrategia", STRATEGIES, key="bld_strategy", format_func=lambda s: _STRAT_LABEL.get(s, s))
+            years = st.slider("Historial (años)", 1, 10, key="bld_years",
+                              help="Cuántos años de precios se usan para elegir y optimizar. Más años = más estable, pero "
+                                   "deja fuera a los activos jóvenes.")
+            bench_sel = st.selectbox("Benchmark", list(buildlab.BENCHMARKS) + ["Otro…"], key="bld_bench",
+                                     format_func=lambda k: buildlab.BENCHMARKS.get(k, "Otro ticker…"),
+                                     help="Contra qué se comparan beta, alfa, tracking error y las gráficas. Se compara en pesos.")
+            if bench_sel == "Otro…":
+                bench = st.text_input("Ticker del benchmark", key="bld_bench_custom", placeholder="Ej. IVV (mejor un ETF)").strip().upper() \
+                    or buildlab.DEFAULT_BENCH
+            else:
+                bench = bench_sel
+        st.caption("Los ajustes de peso, sector, volatilidad, beta y dividendo son opcionales y vienen apagados. Si dos se contradicen, "
+                   "el resultado te avisa cuál no se pudo cumplir.")
+        st.caption((f"Tasa libre de riesgo: CETES 28d de Banxico, {cetes_real:.2%} ({cetes_date}), automática." if cetes_real is not None
+                    else f"Tasa libre de riesgo: CETES 28d que capturaste, {cetes:.2%}."),
+                   help="Es la tasa con la que se miden Sharpe y Sortino, y la que fija el retorno de los fondos GBM (GBMRETOBF = CETES + 1 %, "
+                        "GBMGUBLBF = CETES, GBMPDEUB = CETES + 0.5 %, GBMDINTBM = 5 % fijo): en fondos de deuda el historial no sirve.")
         extra = {"min_w": min_w / 100, "max_sector": max_sector / 100, "max_vol": max_vol / 100,
-                 "max_beta": float(max_beta), "min_dy": min_dy / 100, "fixed": {t: v / 100 for t, v in fixed.items()}}
+                 "max_beta": float(max_beta), "min_dy": min_dy / 100, "fixed": fixed}
+    with t_fee:
+        _fees_ui()
+    with t_exp:
+        est_on = None
+        est_cfg, est_on = be.settings_ui(cetes)
+    return {"alloc": alloc, "ok_total": ok_total, "tickers": tickers, "mkt": mkt, "by_m": by_m, "max_assets": int(max_assets),
+            "max_w": float(max_w), "strategy": strategy, "years": int(years), "bench": bench, "extra": extra, "est_on": bool(est_on),
+            "est_cfg": est_cfg}
 
-    est_cfg, est_on = be.settings_ui()
 
-    st.markdown("<br>", unsafe_allow_html=True)
-    prof = st.session_state.get("bld_profile", "Personalizado")
-    go_btn = st.button("🏗️ Construir portafolio", type="primary", key="bld_go", disabled=(not ok_total or len(tickers) < 2))
-    if not ok_total:
-        st.caption("Ajusta los porcentajes por mercado para que sumen 100%.")
-    cfg_now = dict(tickers=tickers, mkt=mkt, alloc=alloc, max_assets=int(max_assets), max_w=float(max_w),
-                   strategy=strategy, years=int(years), cetes=float(cetes), cetes_source=cetes_src,
-                   gbm_enabled=bool(gbm_on), gbm_rule=dict(GBM_RULE), n_clusters=int(n_clusters),
-                   max_cluster_w=float(max_cluster_w), profile=prof, bench=bench, extra=extra, stable=bool(stable),
-                   est_on=bool(est_on), est_cfg=est_cfg)
+def _step_capital() -> None:
+    section("PASO 1 · ¿CUÁNTO VAS A INVERTIR?")
+    c_amt, c_ccy = st.columns([2, 1], vertical_alignment="bottom")
+    with c_ccy:
+        ccy = st.radio("Moneda", ["MXN", "USD"], key="bld_cap_ccy", horizontal=True)
+    with c_amt:
+        st.number_input(f"Monto a invertir ({ccy})", min_value=0.0, step=1000.0 if ccy == "MXN" else 100.0,
+                        format="%.0f" if ccy == "MXN" else "%.2f", key="bld_capital_mxn" if ccy == "MXN" else "bld_capital_usd",
+                        help="Con este monto se arma la lista de compra, se elige cuántos activos caben y se simula el Monte Carlo.")
+    cp = _capital()
+    if cp["cap"] > 0:
+        if cp["fx"]:
+            other = _fmt_money(cp["cap_usd"], "USD") if ccy == "MXN" else _fmt_money(cp["cap_mxn"], "MXN")
+            st.caption(f"≈ {other} · tipo de cambio {cp['fx']:,.4f} MXN por USD".replace("$", "\\$"))
+        else:
+            st.caption("No hay tipo de cambio USD/MXN disponible ahora para convertir el monto.")
+
+
+def _step_risk() -> None:
+    section("PASO 2 · ¿CUÁNTO RIESGO?")
+    st.radio("Perfil de riesgo", _RISK_PROFILES, key="bld_profile", index=None, horizontal=True, on_change=_apply_profile,
+             label_visibility="collapsed",
+             help="El perfil decide cuánto del portafolio va a cada mercado: más EE. UU. y cripto = más riesgo; más renta fija y FIBRAs "
+                  "= menos. Puedes afinar los % en Ajustes avanzados → Mercados.")
+    prof = PROFILES.get(st.session_state.get("bld_profile"))
+    if prof:
+        st.caption(" · ".join(f"{MARKET_LABELS[m]} {int(prof.get(m, 0))} %" for m in MARKETS))
+    else:
+        st.caption("Perfil personalizado: cambiaste los % por mercado (Ajustes avanzados → Mercados). Elige un perfil para volver a los suyos.")
+
+
+def tab_builder() -> None:
+    _init_state()
+    ss = st.session_state
+    cetes_real, cetes_date = _cetes_banxico()
+    cetes = float(cetes_real) if cetes_real is not None else float(ss.get("bld_cetes_manual", 9.0)) / 100
+    cetes_src = "banxico" if cetes_real is not None else "manual"
+    # Se dibuja primero lo avanzado (para conocer el universo y los límites) pero se muestra después del botón
+    top, adv_box = st.container(), st.container()
+    with adv_box:
+        with st.expander("Ajustes avanzados", expanded=False):
+            adv = _advanced_ui(cetes, cetes_real, cetes_date)
+    tickers, mkt, alloc = adv["tickers"], adv["mkt"], adv["alloc"]
+    with top:
+        _step_capital()
+        _step_risk()
+        if cetes_real is None:           # solo si Banxico falla se pide la tasa a mano
+            st.warning("No pude obtener CETES de Banxico (falta el token o Banxico no respondió). Captura la tasa 28d: se usa como tasa "
+                       "libre de riesgo y para los fondos GBM.")
+            st.number_input("CETES 28d (% anual)", min_value=0.0, max_value=30.0, step=0.05, key="bld_cetes_manual")
+        empty = [MARKET_LABELS[m] for m in MARKETS if alloc.get(m, 0) > 0 and adv["by_m"][m] == 0]
+        if empty:
+            st.warning("Tienes porcentaje asignado a mercados sin ningún activo en el universo: **" + ", ".join(empty) +
+                       "**. Agrega listas o quita filtros en Ajustes avanzados → Activos.")
+        st.markdown("<br>", unsafe_allow_html=True)
+        b1, b2, b3 = st.columns([1.3, 2.6, 1], vertical_alignment="center")
+        with b1:
+            go_btn = st.button("🏗️ Construir portafolio", type="primary", key="bld_go", width="stretch",
+                               disabled=(not adv["ok_total"] or len(tickers) < 2))
+        changes = _adv_changes()
+        with b2:
+            if changes:
+                by_g: dict[str, int] = {}
+                for g, _ in changes:
+                    by_g[g] = by_g.get(g, 0) + 1
+                st.caption(("⚙️ **1 ajuste avanzado** distinto al valor de inicio: " if len(changes) == 1 else
+                            f"⚙️ **{len(changes)} ajustes avanzados** distintos al valor de inicio: ")
+                           + ", ".join(f"{g} ({n})" for g, n in by_g.items()),
+                           help="Cuáles: " + "; ".join(f"{g} → {lab}" for g, lab in changes))
+            else:
+                st.caption("Ajustes avanzados: valores de inicio.")
+        with b3:
+            if changes:
+                st.button("Restablecer", key="bld_adv_reset", on_click=_reset_adv, width="stretch",
+                          help="Devuelve todos los ajustes avanzados a su valor de inicio (no toca el monto ni el perfil).")
+        if not adv["ok_total"]:
+            st.caption("Los % por mercado deben sumar 100 % (Ajustes avanzados → Mercados).")
+    prof = ss.get("bld_profile") or "Personalizado"
+    cfg_now = dict(tickers=tickers, mkt=mkt, alloc=alloc, max_assets=adv["max_assets"], max_w=adv["max_w"],
+                   strategy=adv["strategy"], years=adv["years"], cetes=float(cetes), cetes_source=cetes_src,
+                   gbm_enabled=_GBM_ON, gbm_rule=dict(GBM_RULE), n_clusters=_N_CLUSTERS,
+                   max_cluster_w=_MAX_CLUSTER_W, profile=prof, bench=adv["bench"], extra=adv["extra"], stable=_STABLE,
+                   est_on=adv["est_on"], est_cfg=adv["est_cfg"])
+    # Todo lo que aparece debajo vive en UN contenedor fijo. Durante la construcción ahí va la barra de avance (en lugar del resultado
+    # anterior, que de todos modos se va a reemplazar) y al terminar se vuelve a correr la página para dibujar el resultado: sin
+    # `st.empty()` ni elementos que aparezcan y desaparezcan, para que el navegador no remonte el resultado ni cierre «Ver análisis».
+    out_box = st.container()
     if go_btn:
-        bar = st.progress(0.0, text="Descargando precios…")
+        with out_box:
+            bar = st.progress(0.0, text="Descargando precios…")
 
-        def _prog(done: int, total: int, text: str) -> None:
-            bar.progress(min(done / max(total, 1), 1.0), text=text)
-        try:
-            with loading("Descargando precios, eligiendo y optimizando…", "both"):
+            def _prog(done: int, total: int, text: str) -> None:
+                bar.progress(min(done / max(total, 1), 1.0), text=text)
+            try:
                 st.session_state["build_result"] = _build(cfg_now, _prog)
-            _r = st.session_state["build_result"]
-            if _r and not _r.get("error"):
-                try:
-                    be.log_current(_r, label="al construir")          # bitácora: cada estimación queda guardada con su fecha
-                except Exception:
-                    pass
-        except Exception as e:           # un fallo inesperado (datos raros, Yahoo a medias) no debe tumbar la página
-            st.session_state["build_result"] = {"error": "No se pudo construir el portafolio por un problema con los datos "
-                                                         f"({type(e).__name__}: {str(e)[:160]}). Intenta de nuevo; si se repite, "
-                                                         "quita del universo los activos más raros o cambia el historial."}
-        bar.empty()
+                _r = st.session_state["build_result"]
+                if _r and not _r.get("error"):
+                    try:
+                        be.log_current(_r, label="al construir")          # bitácora: cada estimación queda guardada con su fecha
+                    except Exception:
+                        pass
+            except Exception as e:           # un fallo inesperado (datos raros, Yahoo a medias) no debe tumbar la página
+                st.session_state["build_result"] = {"error": "No se pudo construir el portafolio por un problema con los datos "
+                                                             f"({type(e).__name__}: {str(e)[:160]}). Intenta de nuevo; si se repite, "
+                                                             "quita del universo los activos más raros o cambia el historial."}
+        st.rerun()
 
     res = st.session_state.get("build_result")
-    if res and not res.get("error") and not _RESULT_KEYS.issubset(res):
-        # Resultado guardado por una versión anterior del código (la sesión sobrevive a un despliegue): se descarta
-        st.session_state.pop("build_result", None)
-        res = None
-        st.info("La app se actualizó y el resultado anterior ya no es compatible. Presiona **Construir portafolio** otra vez.")
-    if not res:
-        empty_state("Aún no has construido nada", "Define los mercados y presiona Construir: se eligen los mejores activos de cada "
-                    "mercado, se optimiza en pesos y obtienes la lista de compra.", "🏗️")
-        return
-    if res.get("error"):
-        st.error(res["error"])
-        for n in res.get("notes", []):
-            st.caption("ℹ️ " + n)
-        return
-    changed = _cfg_changes(res["cfg"], cfg_now)
-    if changed:
-        st.warning("⚠️ **Cambiaste ajustes después de construir** (" + ", ".join(changed) + "). Lo que ves abajo todavía es el "
-                   "resultado de la configuración anterior: presiona **Construir portafolio** para actualizarlo.")
-    _render_result(res)
+    with out_box:
+        if res and not res.get("error") and not _RESULT_KEYS.issubset(res):
+            # Resultado guardado por una versión anterior del código (la sesión sobrevive a un despliegue): se descarta
+            st.session_state.pop("build_result", None)
+            res = None
+            st.info("La app se actualizó y el resultado anterior ya no es compatible. Presiona **Construir portafolio** otra vez.")
+        if not res:
+            empty_state("Aún no has construido nada", "Indica cuánto vas a invertir y tu perfil de riesgo, y presiona Construir: se eligen "
+                        "los mejores activos de cada mercado, se optimiza en pesos y obtienes la lista de compra.", "🏗️")
+            return
+        if res.get("error"):
+            st.error(res["error"])
+            for n in res.get("notes", []):
+                st.caption("ℹ️ " + n)
+            return
+        note_slot = st.container()
+        changed = _cfg_changes(res["cfg"], cfg_now)
+        if changed:
+            note_slot.warning("⚠️ **Cambiaste ajustes después de construir** (" + ", ".join(changed) + "). Lo que ves abajo todavía es el "
+                              "resultado de la configuración anterior: presiona **Construir portafolio** para actualizarlo.")
+        _render_result(res)

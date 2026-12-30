@@ -285,9 +285,18 @@ def extra_from_settings(bs: dict | None, tickers: list[str], rets: pd.DataFrame,
 MIN_TRAIN_DAYS = 250
 
 
-def oos_setup(res: dict, holdout_years: float) -> dict:
+def rerun_core(res: dict, strategy: str) -> dict:
+    """Vuelve a correr el método COMPLETO del resultado (selección, estabilidad, quitar < 0.5 %, límites) con otra estrategia y los
+    mismos datos y ajustes. Con la estrategia del resultado y sin estimaciones da exactamente los mismos pesos."""
+    px = res["px"]
+    return run_pipeline(px, res["cfg"], res["mkt"], res.get("bench_r"), res["sector_of"], res["dy_of"], strategy=strategy,
+                        unavailable={t: why for t, why in (res.get("unavailable") or {}).items() if t not in px.columns},
+                        fx=res.get("fx"))
+
+
+def oos_setup(res: dict, holdout_years: float, strategy: str | None = None) -> dict:
     """Elige y optimiza usando SOLO datos hasta `holdout_years` antes del final (mismos ajustes que el resultado
-    principal). Devuelve {cut, core, bench_tr} o {"error": ...}."""
+    principal; `strategy` cambia solo la estrategia). Devuelve {cut, core, bench_tr} o {"error": ...}."""
     px, cfg = res["px"], res["cfg"]
     cut = buildlab.split_date(px.index, holdout_years)
     px_tr = px[px.index <= cut]
@@ -296,7 +305,7 @@ def oos_setup(res: dict, holdout_years: float) -> dict:
                          f"(se necesitan al menos {MIN_TRAIN_DAYS}). Sube «Historial (años)» y vuelve a construir."}
     bench_r = res.get("bench_r")
     bench_tr = bench_r[bench_r.index <= cut] if bench_r is not None else None
-    core = run_pipeline(px_tr, cfg, res["mkt"], bench_tr, res["sector_of"], res["dy_of"],
+    core = run_pipeline(px_tr, cfg, res["mkt"], bench_tr, res["sector_of"], res["dy_of"], strategy=strategy,
                         unavailable={t: "sin datos al momento del corte" for t in cfg["tickers"] if t not in px_tr.columns},
                         fx=res.get("fx"))
     if "error" in core:
