@@ -102,6 +102,11 @@ def market_map(extra_markets: dict[str, str] | None = None) -> dict[str, str]:
 # (lo que cotiza en pesos) se compra en títulos completos (apagable con «Títulos enteros en México»).
 FRACTIONAL_USD = True
 
+# ETFs amplios de EE. UU. (todo el mercado o S&P 500): el ancla de «Pocos activos» (ver `select_best(diversify=)`)
+BROAD_ETFS = (("VOO", "IVV", "SPY", "SPLG", "SCHX", "VV"),          # S&P 500
+              ("VTI", "ITOT", "SCHB", "IWB"),                       # mercado total EE. UU.
+              ("QQQ", "QQQM"))                                      # Nasdaq-100
+
 PROFILES: dict[str, dict[str, int] | None] = {
     "Conservador": {"USA": 20, "Mexico": 25, "Fibras": 20, "RentaFija": 30, "Criptos": 5},
     "Balanceado": {"USA": 40, "Mexico": 25, "Fibras": 15, "RentaFija": 15, "Criptos": 5},
@@ -317,13 +322,50 @@ def score_assets(prices: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame({"risk": risk, "diversification": div, "momentum": mom, "total": risk + div + mom})
 
 
+def _diversified_top(m: str, n: int, cands: list, valid_cols: list, score: pd.Series, mkt: dict, dv: dict) -> list:
+    """Los `n` activos del mercado `m` con ETF(s) amplio(s) primero y sectores distintos después (ver `select_best`)."""
+    if n > int(dv.get("max_slots", 3)):                       # con varios cupos la selección es la de siempre
+        return score.reindex(cands).dropna().sort_values(ascending=False).head(n).index.tolist()
+    k = min(int((dv.get("etf_markets") or {}).get(m, {}).get(n, 0)), n)
+    picks: list = []
+    if k:
+        # el mejor ETF de cada familia (S&P 500, mercado total, Nasdaq-100) y luego los k de mejor puntaje: dos copias del mismo índice no diversifican
+        best = []
+        for fam in (dv.get("etf_families") or ()):
+            etfs = [c for c in valid_cols if mkt.get(c) == m and c in fam]       # no dependen de `restrict`: son el ancla, no una apuesta
+            s_ = score.reindex(etfs).dropna().sort_values(ascending=False)
+            if len(s_):
+                best.append((float(s_.iloc[0]), s_.index[0]))
+        picks = [t for _, t in sorted(best, reverse=True)[:k]]
+    rest = score.reindex([c for c in cands if c not in picks]).dropna().sort_values(ascending=False).index.tolist()
+    if m in (dv.get("distinct") or ()):
+        group_of = dv.get("group_of") or {}
+        used = {group_of.get(p) for p in picks if group_of.get(p)}
+        for c in list(rest):
+            if len(picks) >= n:
+                break
+            g = group_of.get(c)
+            if g is None or g not in used:
+                picks.append(c)
+                rest.remove(c)
+                if g is not None:
+                    used.add(g)
+    picks += rest[:max(n - len(picks), 0)]
+    return picks[:n]
+
+
 def select_best(prices: pd.DataFrame, alloc_pct: dict[str, float], max_assets: int, max_w: float,
                 mkt: dict[str, str], min_obs: int = 120, score_offsets: tuple = (0,), score_decay: float = 1.0,
-                score_bonus: pd.Series | None = None, restrict: set | None = None) -> dict:
+                score_bonus: pd.Series | None = None, restrict: set | None = None, diversify: dict | None = None) -> dict:
     """Elige los mejores activos de cada mercado en proporción a su peso.
 
     `score_bonus` (opcional): puntos que se suman al puntaje de cada activo (p. ej. por su rendimiento esperado por análisis).
     `restrict` (opcional): solo compiten estos activos, mientras en su mercado alcancen para llenar los cupos.
+    `diversify` (opcional, para pocos activos): {"etf_families": [tickers de ETF amplios por índice], "etf_markets": {mercado: {cupos: cuántos
+    van a un ETF amplio}}, "group_of": {ticker: sector}, "distinct": mercados donde no se repite el sector, "max_slots": 3}. Con pocos
+    cupos cada acción pesa mucho: un ETF amplio ocupa los primeros cupos del mercado y las acciones que siguen son de sectores distintos
+    (si no alcanzan los sectores, se completa con las de mejor puntaje). Solo en mercados con `max_slots` cupos o menos; sin `diversify`
+    la selección es la de siempre.
 
     `prices`: precios (en una misma moneda) de TODO el universo candidato, hasta la fecha de decisión.
     Devuelve {selected, by_market, scores, dropped (sin datos suficientes → motivo), messages}."""
@@ -379,6 +421,8 @@ def select_best(prices: pd.DataFrame, alloc_pct: dict[str, float], max_assets: i
             if len(rc) >= n:
                 cands = rc
         top = scores.loc[cands, "total"].sort_values(ascending=False).head(n).index.tolist()
+        if diversify:
+            top = _diversified_top(m, n, cands, valid_cols, scores["total"], mkt, diversify)
         by_market[m] = top
         selected += top
         if len(slices) > 1:       # en cuántos cortes habría entrado cada activo por su propio puntaje

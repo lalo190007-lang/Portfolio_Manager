@@ -755,6 +755,9 @@ def _actions(res: dict) -> None:
         st.caption("Nace sin transacciones: solo con estos pesos objetivo. Luego, en Rebalanceo, genera el plan de compra inicial.")
         nm = st.text_input("Nombre del portafolio nuevo", key="bld_new_name", placeholder="Ej. Construido 2026")
         nm = nm.strip()
+        hidden_nm = nm.startswith(".")
+        if hidden_nm:
+            st.caption("El nombre no puede empezar con punto (se reserva para archivos internos de la app).")
         exists = nm in list_portfolios() if nm else False
         bench = st.session_state.get("benchmark", "SPY")
         if exists:
@@ -763,7 +766,7 @@ def _actions(res: dict) -> None:
             confirm = st.checkbox("Entiendo que reemplaza al existente", key="bld_over_ok")
         else:
             confirm = True
-        if st.button("💾 Guardar como portafolio nuevo", width="stretch", key="bld_save", disabled=(not nm or not confirm)):
+        if st.button("💾 Guardar como portafolio nuevo", width="stretch", key="bld_save", disabled=(not nm or not confirm or hidden_nm)):
             if st.session_state.get("private_mode"):
                 st.warning("Modo privado: no se escribe nada.")
             elif save_built_portfolio(nm, tw, bs, bench, estimate_log=st.session_state.get("estimate_log")):

@@ -19,6 +19,7 @@ from pmgr.optimizer import (
     optimize_to_target_weights,
 )
 from pmgr.universe import (
+    BROAD_ETFS,
     FRACTIONAL_USD,
     check_limits_feasible,
     fixed_return_overrides,
@@ -176,7 +177,8 @@ def _run_core(px: pd.DataFrame, cfg: dict, mkt: dict, bench_r: pd.Series | None,
     stable = bool(cfg.get("stable"))
     sel = select_best(px, cfg["alloc"], cfg["max_assets"], cfg["max_w"], mkt,
                       score_offsets=STAB_SCORE_OFFSETS if stable else (0,), score_decay=STAB_SCORE_DECAY if stable else 1.0,
-                      score_bonus=(est or {}).get("bonus"), restrict=set((est or {}).get("pool") or ()) or None)
+                      score_bonus=(est or {}).get("bonus"), restrict=set((est or {}).get("pool") or ()) or None,
+                      diversify=_diversify_rule(sector_of) if cfg.get("diversify") else None)
     est_mu = (est or {}).get("mu") or None
     notes += list(sel["messages"])
     gone.update(sel["dropped"])
@@ -285,6 +287,18 @@ def _run_core(px: pd.DataFrame, cfg: dict, mkt: dict, bench_r: pd.Series | None,
 #     si no, se prueba con un FIT más estricto. Si ninguno lo logra se queda el que mejor quedó y se explica por qué.
 # Sin monto (0) nada de esto aplica y el resultado es el de siempre.
 
+# Pocos activos (el monto manda): cada acción pesa mucho y dos del mismo sector se hunden juntas. En EE. UU., con 1–4 cupos van a ETF amplios
+# (se compran por fracciones) los primeros y las acciones que siguen son de sectores distintos; con 5 o más cupos la selección es la de siempre.
+DIV_ETF_SLOTS = {1: 1, 2: 2, 3: 1, 4: 1}    # cupos de EE. UU. → cuántos van a un ETF amplio (con 2 cupos, los dos: ninguna acción pesa 20 %)
+DIV_DISTINCT = ("USA", "Mexico")            # mercados donde no se repite el sector
+DIV_MAX_SLOTS = 4                           # solo en mercados con tantos cupos o menos
+
+
+def _diversify_rule(sector_of: dict) -> dict:
+    return {"etf_families": [set(f) for f in BROAD_ETFS], "etf_markets": {"USA": dict(DIV_ETF_SLOTS)}, "group_of": dict(sector_of or {}),
+            "distinct": set(DIV_DISTINCT), "max_slots": DIV_MAX_SLOTS}
+
+
 MIN_POSITION_MXN = 1000.0
 LEFTOVER_MAX = 0.05
 FIT_STEPS = (1.0, 0.5, 0.25)
@@ -375,7 +389,7 @@ def run_pipeline(px: pd.DataFrame, cfg: dict, mkt: dict, bench_r: pd.Series | No
     for phi in steps:
         excl, caps = unaffordable_titles(px, cfg, mkt, cap, phi, eff, fixed) if (phi is not None and whole) else (set(), {})
         px_a = px.drop(columns=[c for c in excl if c in px.columns])
-        cfg_a = {**cfg, "max_assets": eff}
+        cfg_a = {**cfg, "max_assets": eff, "diversify": True}
         r = _run_core(px_a, cfg_a, mkt, bench_r, sector_of, dy_of, strategy=strategy, unavailable=unavailable, fx=fx, est=est)
         if "error" in r:
             attempts.append({"phi": phi, "error": r["error"].splitlines()[0]})
@@ -397,6 +411,15 @@ def run_pipeline(px: pd.DataFrame, cfg: dict, mkt: dict, bench_r: pd.Series | No
                 notes.append(f"Con {cap:,.0f} pesos se arman **{eff} activos** (no {cfg['max_assets']}), que es lo mínimo para llenar todos los "
                              f"mercados; aun así cada posición queda en unos {cap / eff:,.0f} pesos, por debajo de los {MIN_POSITION_MXN:,.0f} "
                              "que conviene: sube el monto o quita mercados.")
+        n_us = len((r.get("by_market") or {}).get("USA", []))
+        etf_us = [t for t in (r.get("by_market") or {}).get("USA", []) if any(t in f for f in BROAD_ETFS)]
+        if 0 < n_us <= DIV_MAX_SLOTS:
+            first = "sus dos lugares van" if len(etf_us) >= 2 else ("el primer lugar va" if etf_us else "")
+            share = min(float(cfg["alloc"].get("USA") or 0.0) / n_us, float(cfg["max_w"]) * 100)
+            notes.append(f"Con {cap:,.0f} pesos EE. UU. tiene solo {n_us} lugar{'es' if n_us > 1 else ''}: cada acción pesaría ~{share:.0f} % del portafolio. "
+                         + (f"Para no depender de una o dos acciones, {first} a ETF amplio ({', '.join(etf_us)})" +
+                            (" y las acciones que siguen son de sectores distintos. " if n_us > len(etf_us) else ". ") if etf_us else
+                             "Las acciones que se eligieron son de sectores distintos. ") + "Con más monto se eligen solo acciones.")
         if excl:
             notes.append(f"No compitieron {len(excl)} activos de la BMV cuyo título cuesta más de lo que le toca a su lugar en el portafolio "
                          "(en pesos se compran títulos completos).")

@@ -272,6 +272,8 @@ def _gist_sync_once() -> None:
         # ── Portafolios ──────────────────────────────────────
         if fname.startswith(_GIST_PF_PREFIX) and fname.endswith(".json") and fdata:
             pname = fname[len(_GIST_PF_PREFIX):-5]
+            if _hidden_name(pname):
+                continue
             path  = _portfolio_path(pname)
             if not os.path.exists(path):
                 try:
@@ -294,12 +296,18 @@ def _gist_sync_once() -> None:
 # PERSISTENCIA (JSON)
 # ─────────────────────────────────────────────────────────────
 
+def _hidden_name(name) -> bool:
+    """Un nombre que empieza con punto es un archivo interno (`.builder_prefs.json`, `.last_portfolio`…), nunca un portafolio: ni se lista, ni se
+    carga, ni se guarda, ni se sincroniza con el Gist."""
+    return str(name or "").strip().startswith(".")
+
+
 def _portfolio_path(name: str) -> str:
     return os.path.join(PORTFOLIO_DIR, f"{name}.json")
 
 
 def save_portfolio(name: str, transactions: list[dict], target_weights: dict, benchmark: str = "SPY") -> None:
-    if st.session_state.get("private_mode"):
+    if st.session_state.get("private_mode") or _hidden_name(name):
         return                      # modo privado = solo lectura: nunca se escribe el portafolio
     data = {
         "name": name,
@@ -332,7 +340,7 @@ def save_built_portfolio(name: str, target_weights: dict, build_settings: dict, 
     """Guarda un portafolio NUEVO nacido en Construir: sin transacciones, solo pesos objetivo y los ajustes con
     que se construyó. No toca la sesión ni los demás portafolios. False si el modo privado lo impide.
     (Quien llama decide antes si es seguro sobrescribir un nombre que ya existe.)"""
-    if st.session_state.get("private_mode"):
+    if st.session_state.get("private_mode") or _hidden_name(name):
         return False
     data = {
         "name": name, "updated_at": datetime.now().isoformat(), "benchmark": benchmark,
@@ -348,6 +356,8 @@ def save_built_portfolio(name: str, target_weights: dict, build_settings: dict, 
 
 
 def load_portfolio(name: str) -> dict | None:
+    if _hidden_name(name):
+        return None
     path = _portfolio_path(name)
     data = None
     if os.path.exists(path):
@@ -386,13 +396,15 @@ def list_portfolios() -> list[str]:
     # Sincronizar desde Gist una vez por sesión (restaura archivos tras reinicio)
     _gist_sync_once()
     return sorted(
-        f.replace(".json", "")
+        f[:-5]
         for f in os.listdir(PORTFOLIO_DIR)
-        if f.endswith(".json")
+        if f.endswith(".json") and not _hidden_name(f)
     )
 
 
 def delete_portfolio(name: str) -> None:
+    if _hidden_name(name):
+        return                      # nunca se borran archivos internos (`.builder_prefs.json`…) como si fueran portafolios
     path = _portfolio_path(name)
     if os.path.exists(path):
         os.remove(path)
@@ -520,7 +532,7 @@ def autoload_last_portfolio() -> None:
 def autosave_portfolio() -> None:
     """Guarda automáticamente si algo del portafolio cambió desde el último guardado."""
     name = st.session_state.get("portfolio_name", "")
-    if not name or st.session_state.get("private_mode"):
+    if not name or _hidden_name(name) or st.session_state.get("private_mode"):
         return
     fp = _txns_fingerprint(_persisted_state())
     if fp == st.session_state.get("_last_saved_fp"):
