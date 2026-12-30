@@ -259,6 +259,17 @@ def exposure_by(weights: dict, labels: dict, unknown: str = "Sin clasificar") ->
     return pd.Series(acc, dtype=float).sort_values(ascending=False)
 
 
+def composition_detail(weights: dict, sectors: dict, countries: dict, names: dict, unknown: str = "Sin clasificar") -> pd.DataFrame:
+    """Un renglón por activo, agrupados por sector (el de más peso primero; dentro, de mayor a menor peso)."""
+    w = {t: v for t, v in weights.items() if v > 0.0005}
+    total = exposure_by(w, sectors, unknown)
+    order = {lab: i for i, lab in enumerate(total.index)}
+    rows = sorted(w, key=lambda t: (order[sectors.get(t) or unknown], -w[t], t))
+    return pd.DataFrame([{"Sector": sectors.get(t) or unknown, "Total del sector": total[sectors.get(t) or unknown], "Ticker": t,
+                          "Empresa": names.get(t) or "—", "País": countries.get(t) or unknown, "Peso": w[t]} for t in rows],
+                        columns=["Sector", "Total del sector", "Ticker", "Empresa", "País", "Peso"])
+
+
 def cluster_order(corr: pd.DataFrame) -> list:
     """Ordena los activos para que los que se mueven parecido queden juntos en el heatmap."""
     cols = list(corr.columns)

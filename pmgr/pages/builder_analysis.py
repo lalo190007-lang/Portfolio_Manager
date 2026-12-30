@@ -13,7 +13,8 @@ import streamlit as st
 
 from pmgr import buildlab
 from pmgr.buildcore import oos_evaluate, oos_setup, rerun_core
-from pmgr.insights import exposure_by
+from pmgr.catalog import profile_of
+from pmgr.insights import composition_detail, exposure_by
 from pmgr.optimizer import STRATEGIES
 from pmgr.theme import (
     C_BG,
@@ -92,17 +93,24 @@ def _donut(res: dict) -> None:
     show_chart(fig, width="stretch", config=PLOTLY_CONFIG)
 
 
-def _exposure_chart(title: str, exp: pd.Series, color: str) -> None:
+def _exposure_chart(title: str, exp: pd.Series, color: str, members: dict | None = None) -> None:
     exp = exp[exp > 0.0005]
     if exp.empty:
         st.caption(f"Sin datos de {title.lower()} para estos activos.")
         return
     fig = go.Figure(go.Bar(x=exp.values * 100, y=list(exp.index), orientation="h", marker=dict(color=color),
                            text=[f"{v:.1%}" for v in exp.values], textposition="auto",
-                           hovertemplate="%{y}: %{x:.1f}%<extra></extra>"))
+                           customdata=[(members or {}).get(k, "") for k in exp.index],
+                           hovertemplate="%{y}: %{x:.1f}%<br>%{customdata}<extra></extra>"))
     fig.update_layout(**_pl(), title=title, height=max(260, 34 * len(exp) + 90), xaxis_title="% del portafolio")
     fig.update_yaxes(autorange="reversed")
     show_chart(fig, width="stretch", config=PLOTLY_CONFIG)
+
+
+def _composition_table(detail: pd.DataFrame) -> None:
+    st.markdown("**Qué hay en cada sector**")
+    view = detail.assign(**{c: detail[c].map(lambda v: f"{v:.1%}") for c in ("Total del sector", "Peso")})
+    st.dataframe(view, width="stretch", hide_index=True, height=35 * (len(view) + 1) + 3)
 
 
 def render_split(res: dict, market_chart) -> None:
@@ -111,11 +119,18 @@ def render_split(res: dict, market_chart) -> None:
         _donut(res)
     with g2:
         market_chart(res)
+    names = {t: (profile_of(t) or {}).get("name") for t in res["weights"]}
+    detail = composition_detail(res["weights"], res["sector_of"], res["country_of"], names)
+
+    def members(col: str) -> dict:          # qué tickers hay detrás de cada barra (aparece al pasar el cursor)
+        return {lab: ", ".join(g.sort_values("Peso", ascending=False)["Ticker"]) for lab, g in detail.groupby(col)}
+
     g3, g4 = st.columns(2, gap="large")
     with g3:
-        _exposure_chart("Reparto por sector", exposure_by(res["weights"], res["sector_of"]), C_BLUE)
+        _exposure_chart("Reparto por sector", exposure_by(res["weights"], res["sector_of"]), C_BLUE, members("Sector"))
     with g4:
-        _exposure_chart("Reparto por país", exposure_by(res["weights"], res["country_of"]), C_PURPLE)
+        _exposure_chart("Reparto por país", exposure_by(res["weights"], res["country_of"]), C_PURPLE, members("País"))
+    _composition_table(detail)
     st.caption("Sector y país vienen del catálogo guardado en el repositorio. Los ETF y fondos se agrupan como «Fondos/ETF» "
                "porque aquí no se desglosa lo que tienen adentro.")
 
