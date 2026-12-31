@@ -57,6 +57,7 @@ from pmgr.theme import (
     RGB_RED,
     RGB_TEXT,
     kpi_card,
+    money,
     section,
     show_chart,
     empty_state,
@@ -187,7 +188,7 @@ def tab_stock_deep_dive() -> None:
     with pc1: kpi_card("Acciones",    f"{shares:.4f}")
     with pc2: kpi_card("Costo Prom.", f"${avg_cost:.2f}")
     with pc3: kpi_card("Valor",       f"${pos_val:,.2f}")
-    with pc4: kpi_card("P&L ($)",     f"${pl_usd:+,.2f}", accent=pl_color)
+    with pc4: kpi_card("P&L ($)",     money(pl_usd, signed=True, dec=2), accent=pl_color)
     with pc5: kpi_card("P&L (%)",     f"{pl_pct:+.2%}",   accent=pl_color)
     with pc6:
         up = d.get("upside")

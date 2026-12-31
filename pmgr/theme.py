@@ -509,6 +509,7 @@ hr { border-color: var(--border) !important; }
 /* ── Tarjetas de mercado ──────────────────────────────────── */
 @keyframes _fi2 { from{opacity:0;transform:translateY(5px)} to{opacity:1;transform:none} }
 .mp-card {
+    container-type: inline-size;      /* para que el precio se ajuste al ancho de la tarjeta (cqw) */
     transition: transform .2s ease, border-color .2s ease;
     animation: _fi2 .28s ease-out both;
 }

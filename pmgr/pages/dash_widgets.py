@@ -29,6 +29,7 @@ from pmgr.theme import (
     RGB_GREEN,
     RGB_RED,
     RGB_TEXT,
+    money,
 )
 
 _USD = "&#36;"
@@ -419,9 +420,11 @@ def pnl_list_html(rows: list[dict], mode: str = "$", height: int = 420) -> str:
         if real != 0 and (real >= 0) == (val >= 0) and abs(val) > 1e-9:
             hatch = f'<u style="width:{min(1.0, abs(real) / abs(val)) * 100:.0f}%;"></u>'
         txt = (f"{'+' if val >= 0 else '−'}{_USD}{abs(val):,.0f}" if mode == "$" else f"{val:+.1f}%")
-        unit = _USD if mode == "$" else ""
-        tip = (f"{t}: no realizado {unit}{unreal:+,.2f}{'' if mode == '$' else '%'} · "
-               f"realizado {unit}{real:+,.2f}{'' if mode == '$' else '%'}")
+        if mode == "$":
+            tip = (f"{t}: no realizado {money(unreal, signed=True, dec=2)} · "
+                   f"realizado {money(real, signed=True, dec=2)}")
+        else:
+            tip = f"{t}: no realizado {unreal:+,.2f}% · realizado {real:+,.2f}%"
         side = "pos" if val >= 0 else "neg"
         logo = f"https://assets.parqet.com/logos/symbol/{html.escape(str(t)).upper()}"
         bar = f'<span class="pm-pl-fill {side}" style="width:{max(w, 1.5):.1f}%;--c:{clr};--d:{i * 35}ms;">{hatch}</span>'

@@ -104,6 +104,7 @@ from pmgr.theme import (
     loading,
     RGB_GOLD,
     md_safe,
+    money,
 )
 
 
@@ -325,7 +326,7 @@ def tab_dashboard() -> None:
     # SECCIÓN 2: TUS ACCIONES (Market Pulse) — Movimiento diario de cada acción, con valor en USD y P&L %
     # ═══════════════════════════════════════════════════════════
     # ── Refresh button + header + toggle ─────────────────────
-    hdr_col, tog_col, btn_col = st.columns([4, 1, 1])
+    hdr_col, tog_col, btn_col = st.columns([4, 1, 1], vertical_alignment="center")
     with hdr_col:
         st.markdown(
             "<div style='font-size:0.72rem;font-weight:700;letter-spacing:1.2px;"
@@ -338,11 +339,9 @@ def tab_dashboard() -> None:
             "</div></div>",
             unsafe_allow_html=True)
     with tog_col:
-        st.markdown("<div style='margin-top:6px;'></div>", unsafe_allow_html=True)
         _pulse_table_mode = st.toggle("Tabla", key="pulse_table_mode",
                                       help="Alternar entre tarjetas y tabla compacta")
     with btn_col:
-        st.markdown("<div style='margin-top:6px;'></div>", unsafe_allow_html=True)
         if st.button("🔄 Refresh", key="pulse_refresh",
                      help="Actualiza los precios del Market Pulse ahora mismo"):
             fetch_pulse_data.clear()
@@ -438,6 +437,14 @@ def tab_dashboard() -> None:
         except Exception:
             spark_svg = ""
 
+        # El precio se achica solo si no cabe junto al % del día (p. ej. $1,174.53 en una tarjeta angosta):
+        # una sola línea y todas las tarjetas con la misma altura. 100cqw = ancho útil de la tarjeta.
+        price_txt = f"${price:,.2f}"
+        chg_txt = f"{'▲' if chg_prev >= 0 else '▼'} {abs(chg_prev):.2%}"
+        _ap = len(f"▲ {abs(chg_open):.2%} apertura") * 6.6        # la línea «apertura» también cuenta
+        _reserva = int(max(104, len(chg_txt) * 12.6, _ap)) + 10   # ancho del bloque derecho + hueco y margen
+        price_fs = f"clamp(0.85rem, calc((100cqw - {_reserva}px) / {len(price_txt) * 0.6:.1f} + 1.7px), 1.5rem)"
+
         # ── Colores según dirección ─────────────────────────────
         prev_clr = C_GREEN if chg_prev >= 0 else C_RED
         prev_arr = "▲" if chg_prev >= 0 else "▼"
@@ -482,17 +489,17 @@ def tab_dashboard() -> None:
         cards_html += (
             f'<div class="mp-card" style="background:{bg};border:1px solid {brd};border-radius:12px;'
             f'padding:16px 18px 14px;display:flex;flex-direction:column;gap:0;min-width:0;">'
-            f'<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:2px;">'
-            f'<div>'
+            f'<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:2px;">'
+            f'<div style="min-width:0;white-space:nowrap;">'
             f'<div style="font-family:{FONT_MONO};font-weight:900;font-size:0.95rem;'
             f'color:{C_TEXT};letter-spacing:0.2px;line-height:1;">{t}</div>'
-            f'<div style="font-family:{FONT_MONO};font-size:1.5rem;font-weight:700;'
+            f'<div style="font-family:{FONT_MONO};font-size:1.5rem;font-size:{price_fs};font-weight:700;'
             f'color:{C_TEXT};line-height:1.1;margin-top:3px;letter-spacing:-1px;">'
-            f'${price:,.2f}</div>'
+            f'{price_txt}</div>'
             f'</div>'
-            f'<div style="text-align:right;">'
+            f'<div style="text-align:right;flex:none;white-space:nowrap;">'
             f'<div style="font-family:{FONT_MONO};font-size:1.3rem;font-weight:700;'
-            f'color:{prev_clr};line-height:1;">{prev_arr} {abs(chg_prev):.2%}</div>'
+            f'color:{prev_clr};line-height:1;">{chg_txt}</div>'
             f'<div style="font-size:0.6rem;color:{C_DIM};margin-top:1px;font-family:{FONT_MONO};">'
             f'vs cierre anterior</div>'
             f'{open_row}'
@@ -510,7 +517,7 @@ def tab_dashboard() -> None:
             f'<div style="font-family:{FONT_MONO};font-weight:700;font-size:0.88rem;'
             f'color:{pnl_clr};">{pnl_pct:+.2%}</div>'
             f'<div style="font-family:{FONT_MONO};font-size:0.68rem;color:{pnl_clr};opacity:.85;">'
-            f'${pnl_val:+,.2f}</div>'
+            f'{money(pnl_val, signed=True, dec=2)}</div>'
             f'</div>'
             f'<div style="text-align:right;">'
             f'<div style="font-size:0.62rem;color:{C_DIM};font-family:{FONT_MONO};'

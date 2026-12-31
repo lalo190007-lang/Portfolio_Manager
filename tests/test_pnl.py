@@ -164,6 +164,8 @@ def test_estimacion_primera_compra_con_el_tc_de_ese_dia():
     assert r["net_usd"] == pytest.approx(1000.0) and r["pnl_usd"] == pytest.approx(100.0)
     assert r["pct_usd"] == pytest.approx(0.10) and r["estimated"]
     assert any("ESTIMADOS" in t for _, t in r["flags"])
+    aviso = next(t for _, t in r["flags"] if "ESTIMADOS" in t)
+    assert "Portfolio → Aportaciones" in aviso and "Tu dinero" not in aviso      # esa pantalla ya no existe en Performance
 
 
 def test_estimacion_primero_las_ventas_del_mismo_dia():

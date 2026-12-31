@@ -116,7 +116,8 @@ def test_cada_tarjeta_trae_valor_en_usd_y_pnl_pct(mundo_falso):
         texto = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", t))
         m = re.search(r"P&amp;L|P&L", texto)
         assert m, texto
-        assert re.search(r"P&(?:amp;)?L\s+[+\-]\d+\.\d{2}%\s+\$[+\-][\d,]+\.\d{2}\s+VALOR\s+\$[\d,]+\.\d{2}\s+\d+\.\d%\s+cartera", texto), texto
+        # el signo va ANTES del símbolo: «+$91.97» / «−$31.65» (nunca «$+91.97»)
+        assert re.search(r"P&(?:amp;)?L\s+[+\-]\d+\.\d{2}%\s+[+\u2212]\$[\d,]+\.\d{2}\s+VALOR\s+\$[\d,]+\.\d{2}\s+\d+\.\d%\s+cartera", texto), texto
 
 
 def test_el_valor_de_las_tarjetas_suma_el_valor_del_portafolio(mundo_falso):
@@ -150,3 +151,27 @@ def test_la_barra_fija_ya_no_repite_el_estado_del_mercado(mundo_falso):
     assert "Datos en vivo" in barra or "Datos al cierre" in barra         # el estado de los datos sí se queda
     for k in ("Valor", "Hoy", "P&amp;L total"):
         assert k in barra
+
+
+def test_ningun_monto_con_el_signo_despues_del_simbolo(mundo_falso):
+    """«$+91.97» está mal escrito: el formato de la app es «+$91.97» y «−$31.65»."""
+    at = _correr(_dashboard)
+    malos = [m for b in _bloques(at) for m in re.findall(r"\$[+\-\u2212]\d[\d,.]*", re.sub(r"<[^>]+>", " ", b))]
+    assert not malos, malos[:5]
+
+
+def test_precio_de_4_cifras_cabe_en_una_linea_junto_al_pct(mundo_falso):
+    """El precio se ajusta al ancho de la tarjeta (cqw) y el % del día no se parte: una línea, misma altura en todas."""
+    at = _correr(_dashboard)
+    html = next(b for b in _bloques(at) if 'class="mp-card"' in b)
+    assert html.count("white-space:nowrap") >= 6                           # precio y % del día, en las 3 tarjetas
+    assert html.count("cqw") == 3                                          # un ajuste por tarjeta
+    from pmgr.theme import GLOBAL_CSS
+    assert "container-type: inline-size" in GLOBAL_CSS
+
+
+def test_refresh_y_tabla_comparten_la_misma_fila_centrada():
+    import inspect
+    from pmgr.pages import dashboard
+    src = inspect.getsource(dashboard.tab_dashboard)
+    assert 'st.columns([4, 1, 1], vertical_alignment="center")' in src

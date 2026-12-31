@@ -70,6 +70,8 @@ from pmgr.theme import (
     RGB_TEXT,
     section,
     empty_state,
+    money,
+    md_safe,
 )
 
 
@@ -891,17 +893,17 @@ def tab_editor() -> None:
                     st.markdown(
                         f"<div style='font-family:{FONT_MONO};font-size:0.82rem;"
                         f"color:{C_TEXT2};margin-top:4px;'>Total P&L realizado posiciones cerradas: "
-                        f"<b style='color:{clr};'>${total_closed_pnl:+,.2f}</b></div>",
+                        f"<b style='color:{clr};'>{money(total_closed_pnl, signed=True, dec=2)}</b></div>",
                         unsafe_allow_html=True)
 
                 total_real_pos = _pnl_pos["total_realized"]
                 total_unreal_pos = sum(r["P&L No Real. $"] for r in pos_rows)
-                st.caption(
+                st.caption(md_safe(
                     f"**NAV total:** ${nav_pos:,.2f}  ·  "
-                    f"P&L abierto: **${total_unreal_pos:+,.2f}**  ·  "
-                    f"P&L realizado (total): **${total_real_pos:+,.2f}**  ·  "
-                    f"P&L combinado: **${total_unreal_pos + total_real_pos:+,.2f}**"
-                )
+                    f"P&L abierto: **{money(total_unreal_pos, signed=True, dec=2)}**  ·  "
+                    f"P&L realizado (total): **{money(total_real_pos, signed=True, dec=2)}**  ·  "
+                    f"P&L combinado: **{money(total_unreal_pos + total_real_pos, signed=True, dec=2)}**"
+                ))
 
         # ── Sub-tab: Aportaciones (depósitos y retiros, estimados corregibles, comparar con el broker) ──
         with sub_tab_contrib:

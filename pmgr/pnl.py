@@ -321,8 +321,8 @@ def compute_pnl(txns: pd.DataFrame, positions_value: float, *, fx_now: float | N
                               "efectivo (igual que en el P&L realizado). Probablemente falta una compra en el log."))
     if any(c["estimated"] for c in contribs):
         flags.append(("info", "Hay depósitos ESTIMADOS (el log no cubre todas tus compras): las cifras de "
-                              "aportado, % y XIRR dependen de esa estimación. Puedes corregirlos en Performance → "
-                              "Tu dinero."))
+                              "aportado, % y XIRR dependen de esa estimación. Puedes corregirlos en Portfolio → "
+                              "Aportaciones."))
     if missing_prices:
         flags.append(("warn", "Sin precio de mercado para: " + ", ".join(sorted(missing_prices))
                               + ". Su valor cuenta como 0 y el P&L sale subestimado."))
