@@ -22,6 +22,7 @@ from pmgr.config import (
 from pmgr.data import (
     fetch_history_native,
 )
+from pmgr.notices import add_notice
 from pmgr.engine import (
     _split_label,
     adjusted_transactions_df,
@@ -56,7 +57,8 @@ def _render_split_notice(days: int = 90) -> None:
             continue
         f = r["Factor"]
         price_txt = f"precio ÷{f:g}" if f >= 1 else f"precio ×{1.0 / f:g}"
-        st.info(
+        add_notice(
+            f"split:{r['Ticker']}:{r['Date']}",
             f"✂️ **{r['Ticker']}** hizo un split {_split_label(f)} el {r['Date']:%d/%m/%Y} "
             f"({'manual' if r['Source'] == 'manual' else 'detectado en yfinance'}). "
             f"Ajusté {r['Txns']} "

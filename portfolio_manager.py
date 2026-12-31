@@ -63,9 +63,13 @@ from pmgr.pages.editor import (
     tab_editor,
 )
 from pmgr.pages.market import (
-    render_market_bar,
     tab_market_overview,
 )
+from pmgr.pages.header import (
+    render_header,
+    render_header_plain,
+)
+from pmgr import notices
 from pmgr.pages.onboarding import (
     show_onboarding,
 )
@@ -147,7 +151,7 @@ def _main_body() -> None:
                                                             icon=":material/construction:", url_path="construir")]},
                                 position="sidebar")
             if nav.title == "Construir":
-                _render_masthead(nav.title)
+                render_header_plain(nav.title)
         nav.run()
         return
 
@@ -161,29 +165,15 @@ def _main_body() -> None:
     nav = st.navigation(sections, position="sidebar")
     render_summary_bar()
     render_fx_notices()
-    _render_masthead(nav.title)
-    render_market_bar()
-    nav.run()
-
-
-_MESES_LARGO = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
-                "septiembre", "octubre", "noviembre", "diciembre"]
-
-
-_DIAS_LARGO = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
-
-
-def _render_masthead(title: str) -> None:
-    """Cabecera tipo periódico: sección, título de la página, fecha y portafolio."""
-    group = next((g for g, t, *_ in APP_PAGES if t == title), "")
-    now = _now_mx()
-    pname = st.session_state.get("portfolio_name", "") or "sin guardar"
-    st.markdown(
-        f"<div class='pm-masthead'><div><div class='pm-kicker'>{group}</div>"
-        f"<div class='pm-title'>{title}</div></div>"
-        f"<div class='pm-date'>{_DIAS_LARGO[now.weekday()]} {now.day} de "
-        f"{_MESES_LARGO[now.month - 1]} de {now.year}<br><b>{pname}</b></div></div>",
-        unsafe_allow_html=True)
+    render_header(nav.title)
+    notices.open_slot()            # hueco de «N avisos» bajo la cabecera: se llena cuando la página ya corrió
+    try:
+        nav.run()
+    except BaseException as exc:    # st.stop() también debe dejar ver los avisos; st.rerun() no hace falta
+        if type(exc).__name__ == "StopException":
+            notices.flush()
+        raise
+    notices.flush()
 
 
 def _page_onboarding() -> None:

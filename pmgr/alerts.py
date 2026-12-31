@@ -212,15 +212,27 @@ def _rebalance_alerts(holdings: pd.DataFrame, prices: dict) -> list[dict]:
     return out
 
 
+# Recordatorios de rebalanceo: informativos, van dentro de «N avisos» (pmgr/notices.py). Las demás alertas
+# (precio, RSI, earnings, tesis, drawdown) son urgentes y siguen como chips visibles.
+_INFO_ALERT_TYPES = ("rebalance_drift", "rebalance_age")
+
+
 def render_alerts_banner(triggered: list[dict]) -> None:
-    """Alertas disparadas como chips compactos (antes: una franja grande por alerta)."""
+    """Alertas disparadas como chips compactos (antes: una franja grande por alerta). Los recordatorios de
+    rebalanceo (desviación de pesos, días sin operar) se agrupan en «N avisos». El envío a Telegram no cambia:
+    sigue mandando todo lo disparado."""
     if not triggered:
         return
     import re, html as _html
+    from pmgr.notices import add_notice
+    from pmgr.theme import md_safe
     sev_rgb = {"error": "226,103,74", "warning": "227,178,60",
                "success": "63,191,143", "info": "111,155,216"}
     chips = ""
     for a in triggered:
+        if a.get("type") in _INFO_ALERT_TYPES:
+            add_notice(str(a["type"]), md_safe(a["message"]))
+            continue
         rgb = sev_rgb.get(a.get("severity", "info"), sev_rgb["info"])
         msg = re.sub(r"\*\*(.+?)\*\*", rf"<b style='color:{C_TEXT};'>\1</b>", _html.escape(a["message"]))
         msg = msg.replace("$", "&#36;")   # dos "$" en una línea se interpretarían como LaTeX
@@ -228,7 +240,8 @@ def render_alerts_banner(triggered: list[dict]) -> None:
                   f"border:1px solid rgba({rgb},0.3);border-left:3px solid rgb({rgb});"
                   f"border-radius:8px;padding:5px 11px;margin:0 6px 6px 0;font-size:0.78rem;"
                   f"color:{C_TEXT3};'>{msg}</span>")
-    st.markdown(f"<div style='margin-bottom:8px;'>{chips}</div>", unsafe_allow_html=True)
+    if chips:
+        st.markdown(f"<div style='margin-bottom:8px;'>{chips}</div>", unsafe_allow_html=True)
     notify_alerts(triggered)
 
 

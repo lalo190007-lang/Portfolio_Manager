@@ -211,33 +211,66 @@ code { font-family: var(--mono); color: var(--accent); background: rgba(227,178,
        border-radius: 4px; }
 ::selection { background: rgba(227,178,60,0.3); }
 
-/* ── Cabecera de página (masthead editorial) ──────────────── */
+/* ── Cabecera de página (masthead editorial, UNA línea) ───── */
 .pm-masthead {
-    display: flex; justify-content: space-between; align-items: flex-end; gap: 16px;
-    flex-wrap: wrap; padding-bottom: 14px; margin-bottom: 16px;
+    display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 12px;
+    padding-bottom: 14px; margin-bottom: 16px;
     border-bottom: 1px solid var(--border-hi); position: relative;
 }
 .pm-masthead::after {
     content: ''; position: absolute; left: 0; bottom: -1px; width: 56px; height: 2px;
     background: var(--accent);
 }
-.pm-kicker {
-    font-family: var(--mono); font-size: 0.64rem; font-weight: 500; letter-spacing: 0.22em;
-    text-transform: uppercase; color: var(--accent); margin-bottom: 4px;
-}
 .pm-title {
     font-family: var(--serif); font-size: 2.35rem; font-weight: 500; line-height: 1;
     letter-spacing: -0.02em; color: var(--text); font-variation-settings: 'opsz' 144;
+    margin-right: 2px;
 }
-.pm-date {
+.pm-meta {
     font-family: var(--mono); font-size: 0.7rem; letter-spacing: 0.08em; text-transform: uppercase;
-    color: var(--muted); text-align: right; line-height: 1.6;
+    color: var(--muted); line-height: 1.6;
 }
-.pm-date b { color: var(--text-2); font-weight: 500; }
+.pm-meta b { color: var(--text-2); font-weight: 500; }
+.pm-sep { color: var(--muted-2); font-family: var(--mono); font-size: 0.8rem; }
+.pm-mk { display: inline-flex; align-items: center; align-self: center; white-space: nowrap; }
+.pm-mkt {
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 2px 10px; border-radius: 999px;
+    color: var(--c); background: rgba(var(--rgb), 0.07); border: 1px solid rgba(var(--rgb), 0.28);
+    font-family: var(--mono); font-size: 0.66rem; font-weight: 700; letter-spacing: 0.1em;
+}
+.pm-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--c); box-shadow: 0 0 7px var(--c); display: inline-block; }
+/* ⓘ: el detalle del mercado se abre al pasar el cursor y, en celular, al TOCAR (clientjs.py alterna .pm-open) */
+.pm-info {
+    display: inline-flex; align-items: center; margin-left: -4px; padding: 6px;
+    color: var(--muted); cursor: pointer; outline: none; border-radius: 50%; -webkit-tap-highlight-color: transparent;
+}
+.pm-info:hover, .pm-info.pm-open { color: var(--text); }
+.pm-tip {
+    display: none; position: absolute; left: 0; top: calc(100% + 8px); z-index: 2000;
+    width: min(100%, 520px); box-sizing: border-box; padding: 10px 14px; cursor: default;
+    background: var(--card-hi); border: 1px solid var(--border-hi); border-radius: var(--radius-sm);
+    box-shadow: 0 10px 28px rgba(0,0,0,0.45);
+    color: var(--text-2); font-family: var(--mono); font-size: 0.72rem; line-height: 1.75; letter-spacing: 0;
+    text-transform: none; font-weight: 400; white-space: normal;
+}
+.pm-tip div { padding: 1px 0; }
+.pm-tip b { color: var(--text); font-weight: 600; }
+.pm-info.pm-open .pm-tip { display: block; }
+@media (hover: hover) { .pm-info:hover .pm-tip { display: block; } }
+html:not([data-pm-ready]) .pm-info:focus-within .pm-tip { display: block; }      /* sin script: se abre con el foco */
+[data-testid="stElementContainer"]:has(.pm-masthead) { position: relative; z-index: 3000; }
 @media (max-width: 640px) {
     .pm-title { font-size: 1.9rem; }
-    .pm-date { text-align: left; }
+    .pm-sep { display: none; }          /* al partirse en dos líneas, el punto quedaría colgado */
+    .pm-masthead { gap: 6px 14px; }
 }
+/* hueco de «N avisos»: vacío no ocupa espacio (si no, el hueco entre bloques agregaría altura) */
+.st-key-pm_notices:empty, [data-testid="stLayoutWrapper"]:has(> .st-key-pm_notices:empty) { display: none; }
+/* «N avisos»: una línea discreta, cerrada por omisión */
+.st-key-pm_notices [data-testid="stExpander"] details { background: transparent; }
+.st-key-pm_notices [data-testid="stExpander"] summary { padding: 6px 12px; font-size: 0.82rem; }
+.st-key-pm_notices [data-testid="stExpander"] summary p { font-size: 0.82rem !important; }
 
 /* ── Sidebar ──────────────────────────────────────────────── */
 [data-testid="stSidebar"] {

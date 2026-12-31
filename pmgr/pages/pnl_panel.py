@@ -11,6 +11,7 @@ import streamlit as st
 from pmgr import pnl as P
 from pmgr.config import _txns_fingerprint
 from pmgr.engine import _push_undo
+from pmgr.notices import add_notice
 from pmgr.privacy import is_private
 from pmgr.theme import C_GREEN, C_MUTED, C_RED, kpi_card, md_safe, money, section
 
@@ -123,14 +124,11 @@ def headline(*, pnl: dict, cmp: dict, currency: str, bench: str) -> None:
     if warns:
         st.warning("\n\n".join(("• " + (P.mask_amounts(t) if private else t)) for t in warns))
     if pnl["estimated"]:
-        c_txt, c_btn = st.columns([5, 2], vertical_alignment="center")
-        c_txt.markdown(
-            f"<div style='font-size:0.8rem;color:{C_MUTED};'>● {pnl['n_estimated']} depósito(s) <b>estimados</b>: "
-            "tu log no cubre todas tus compras y las cifras de arriba dependen de esa estimación.</div>",
-            unsafe_allow_html=True)
-        if can_link_to_portfolio():
-            if c_btn.button("Corregir →", type="tertiary", key="perf_fix_est"):
-                _go_fix_estimates()
+        # informativo: va en «N avisos» (pmgr/notices.py), con su botón «Corregir →»
+        add_notice("est_deposits",
+                   f"● {pnl['n_estimated']} depósito(s) **estimados**: tu log no cubre todas tus compras y las cifras "
+                   "de arriba dependen de esa estimación.",
+                   action=("Corregir →", "perf_fix_est", _go_fix_estimates) if can_link_to_portfolio() else None)
 
 
 def render_broker_compare(pnl: dict) -> None:

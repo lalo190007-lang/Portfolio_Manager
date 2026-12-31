@@ -110,8 +110,9 @@ def _fmt_hour_both(ts_et: pd.Timestamp) -> str:
     return f"{mx.hour}:{mx.minute:02d} CDMX ({ts_et.hour}:{ts_et.minute:02d} NY)"
 
 
-@st.fragment(run_every=60)
-def render_market_bar() -> None:
+def market_status_summary() -> dict:
+    """Estado del mercado de EE. UU. para la cabecera: etiqueta corta, color y las líneas de detalle (hora de
+    apertura o cierre, precios en vivo o al cierre, futuros, próximo feriado y FOMC). Texto HTML sencillo."""
     m = _get_market_status()
     now = m["now_et"]
     st_map = {
@@ -157,23 +158,8 @@ def render_market_bar() -> None:
             f"{'▲' if v >= 0 else '▼'}{abs(v):.2%}</b>" for k, v in fut.items())
 
     now_mx = now.tz_convert(_MX_TZ)
-    seg = f"<span style='color:{C_LINE_HI};margin:0 10px;'>|</span>"
-    # Cada segmento en su <span>: dentro de un flex, el texto suelto pierde los espacios
-    parts = [f"<span>{p}</span>" for p in (main, prices_txt, fut_txt, nxt_hol, fomc_txt) if p]
-    st.markdown(
-        f"<div style='display:flex;align-items:center;flex-wrap:wrap;gap:6px 0;"
-        f"background:rgba({rgb},0.06);border:1px solid rgba({rgb},0.25);border-radius:12px;"
-        f"padding:9px 14px;margin:-6px 0 14px;font-family:{FONT_MONO};font-size:0.74rem;"
-        f"color:{C_TEXT2};'>"
-        f"<span style='display:inline-flex;align-items:center;gap:7px;color:{clr};font-weight:800;"
-        f"letter-spacing:1px;margin-right:12px;'>"
-        f"<span style='width:8px;height:8px;border-radius:50%;background:{clr};"
-        f"box-shadow:0 0 8px {clr};display:inline-block;'></span>{label}</span>"
-        + seg.join(parts)
-        + f"<span style='margin-left:auto;color:{C_DIM};'>{now_mx.hour}:{now_mx.minute:02d} CDMX</span>"
-        f"</div>",
-        unsafe_allow_html=True,
-    )
+    rows = [p for p in (main, prices_txt, fut_txt, nxt_hol, fomc_txt, f"Hora en CDMX: {now_mx.hour}:{now_mx.minute:02d}") if p]
+    return {"status": m["status"], "label": label, "color": clr, "rgb": rgb, "rows": rows}
 
 
 def _market_calendar_rows(today: date, n: int = 10) -> list[tuple[date, str, str]]:

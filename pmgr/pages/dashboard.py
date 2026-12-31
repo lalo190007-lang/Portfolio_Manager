@@ -63,6 +63,7 @@ from pmgr.pages.dash_widgets import (
     pnl_list_html,
     rebase_window,
 )
+from pmgr.notices import add_notice
 from pmgr.theme import (
     C_BG,
     C_BLUE,
@@ -102,6 +103,7 @@ from pmgr.theme import (
     empty_state,
     loading,
     RGB_GOLD,
+    md_safe,
 )
 
 
@@ -310,9 +312,13 @@ def tab_dashboard() -> None:
         st.warning("**P&L total sin medir:** " + (_mask(_pnl["reason"]) or "sin aportaciones registradas") +
                    " Depósitos y retiros se capturan en Portfolio → Registrar transacción.")
     elif _pnl["flags"]:
-        _fl = [t for lvl, t in _pnl["flags"] if lvl == "warn" or _pnl["estimated"] and "ESTIMADOS" in t]
+        # fallas de datos (nivel «warn»): siguen visibles; el aviso de depósitos estimados (informativo) va en «N avisos»
+        _fl = [t for lvl, t in _pnl["flags"] if lvl == "warn"]
         if _fl:
             st.caption("⚠️ " + _mask(" · ".join(_fl)))
+        _fl_est = [t for lvl, t in _pnl["flags"] if lvl != "warn" and _pnl["estimated"] and "ESTIMADOS" in t]
+        if _fl_est:
+            add_notice("est_deposits", "⚠️ " + md_safe(_mask(" · ".join(_fl_est))))
     if _monthly_hero:
         st.markdown(calendar_html(_monthly_hero, _monthly_bench, bench), unsafe_allow_html=True)
 

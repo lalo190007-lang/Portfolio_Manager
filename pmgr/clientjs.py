@@ -113,6 +113,25 @@ _JS = r"""
   P.addEventListener('resize', sticky);
   D.addEventListener('click', S.stickyClick, true);
 
+  // ── Detalle de la cabecera (ⓘ): se abre al TOCAR (en celular no hay cursor) y se cierra al tocar fuera ──
+  // La cabecera se redibuja cada minuto: si estaba abierta, se vuelve a abrir.
+  function reopenInfo() {
+    if (!S.infoOpen) return;
+    var els = D.querySelectorAll('.pm-info:not(.pm-open)');
+    for (var i = 0; i < els.length; i++) els[i].classList.add('pm-open');
+  }
+  if (S.infoClick) { try { D.removeEventListener('click', S.infoClick, true); } catch (e) {} }
+  S.infoClick = function (ev) {
+    var tg = ev.target && ev.target.closest ? ev.target : null;
+    if (tg && tg.closest('.pm-tip')) return;
+    var hit = tg ? tg.closest('.pm-info') : null;
+    var open = D.querySelectorAll('.pm-info.pm-open');
+    for (var i = 0; i < open.length; i++) if (open[i] !== hit) open[i].classList.remove('pm-open');
+    if (hit) hit.classList.toggle('pm-open');
+    S.infoOpen = !!(hit && hit.classList.contains('pm-open'));
+  };
+  D.addEventListener('click', S.infoClick, true);
+
   // pasada inicial (o de restauración si se apagó el modo privado) y vigilancia de cambios
   walk(D.body, CFG.private ? mask : unmask);
   animateIn(D.body);
@@ -128,6 +147,7 @@ _JS = r"""
       }
     }
     sticky();
+    reopenInfo();
   });
   S.obs.observe(D.body, { childList: true, subtree: true, characterData: true });
   root.setAttribute('data-pm-ready', '1');
