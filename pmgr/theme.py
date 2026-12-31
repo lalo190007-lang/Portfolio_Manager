@@ -193,7 +193,16 @@ html, body, [class*="css"], .stApp, .stMarkdown, button, input, textarea, label 
         var(--bg);
 }
 [data-testid="stHeader"] { background: var(--bg); }
-[data-testid="stMainBlockContainer"], .block-container { padding-top: 2.2rem; max-width: 1380px; }
+/* Streamlit >= 1.67 bajó el texto de párrafos, botones y campos de 16 a 14 px: se conserva el tamaño anterior */
+[data-testid="stMarkdownContainer"] p { font-size: 1rem; }
+[data-testid="stCaptionContainer"] p { font-size: 0.875rem; }
+[data-testid^="stBaseButton"] p, [data-testid="stPopover"] button p { font-size: 1rem; }
+[data-testid="stTextInputField"], [data-testid="stNumberInputField"], [data-testid="stDateInputField"],
+[data-testid="stSelectbox"] input, [data-testid="stMultiSelect"] input, textarea { font-size: 1rem; }
+[data-testid="stIconMaterial"] { font-size: 1.25rem; }
+[data-testid="stMarkdownContainer"] > hr { margin-bottom: 16px; }   /* antes el contenedor del divisor restaba 16 px (margen -16) */
+
+[data-testid="stMainBlockContainer"], .block-container { padding-top: calc(2.2rem + 16px); max-width: 1380px; }   /* +16 px: 1.69 ya no reserva el hueco de los bloques invisibles */
 h1, h2, h3, h4 { font-family: var(--serif); font-weight: 500; letter-spacing: -0.01em; color: var(--text); }
 h3 { font-size: 1.25rem; }
 [data-testid="stCaptionContainer"], .stCaption { color: var(--muted) !important; }
@@ -234,6 +243,7 @@ code { font-family: var(--mono); color: var(--accent); background: rgba(227,178,
 [data-testid="stSidebar"] {
     background: var(--surface);
     border-right: 1px solid var(--border);
+    width: 256px !important; min-width: 256px !important;      /* el ancho por defecto pasó de 256 a 300 px en 1.69 */
 }
 [data-testid="stSidebarNav"]::before {
     content: 'Portfolio Manager';
@@ -254,6 +264,15 @@ code { font-family: var(--mono); color: var(--accent); background: rgba(227,178,
     font-family: var(--mono) !important; font-size: 0.6rem !important; font-weight: 500 !important;
     letter-spacing: 0.2em !important; text-transform: uppercase !important; color: var(--text-dim) !important;
 }
+/* Streamlit >= 1.67: el texto del menú va en <p> (heredaba la tipografía de las notas) y las secciones traen una flecha */
+[data-testid="stNavSectionHeader"] p, [data-testid="stSidebarNavLink"] p {
+    font-family: inherit !important; font-size: inherit !important; color: inherit !important;
+    font-weight: inherit !important; letter-spacing: inherit !important; text-transform: inherit !important;
+    line-height: inherit; margin: 0 !important;
+}
+[data-testid="stSidebarNavLink"] p { font-size: 0.9rem !important; font-family: var(--sans) !important; }
+[data-testid="stNavSectionHeader"] [data-testid="stIconMaterial"] { display: none !important; }
+[data-testid="stNavSectionHeader"] { pointer-events: none; }
 [data-testid="stSidebarNavLink"] {
     border-radius: var(--radius-sm) !important; border-left: 2px solid transparent;
     transition: background .15s ease, border-color .15s ease;
@@ -269,17 +288,18 @@ code { font-family: var(--mono); color: var(--accent); background: rgba(227,178,
 }
 
 /* ── Pestañas internas ────────────────────────────────────── */
-.stTabs [data-baseweb="tab-list"] {
-    background: transparent; border-bottom: 1px solid var(--border);
-    gap: 4px; margin-bottom: 22px; padding: 0;
+/* Streamlit >= 1.67 dibuja las pestañas con react-aria (ya no existe data-baseweb="tab") */
+[data-testid="stTabs"] [role="tablist"] {
+    background: transparent; border-bottom: 1px solid var(--border) !important;
+    gap: 4px !important; margin-bottom: 22px; padding: 0;
 }
-.stTabs [data-baseweb="tab"] {
-    border-radius: 0; padding: 8px 14px; background: transparent; border: none;
+[data-testid="stTab"] {
+    border-radius: 0; padding: 8px 14px !important; background: transparent; border: none;
     color: var(--muted); font-weight: 500; font-size: 0.86rem;
 }
-.stTabs [aria-selected="true"] { color: var(--text) !important; font-weight: 600 !important; }
-.stTabs [data-baseweb="tab-highlight"] { background: var(--accent) !important; height: 2px; }
-.stTabs [data-baseweb="tab-border"] { display: none; }
+[data-testid="stTab"] p { font-size: 0.86rem !important; color: inherit !important; font-weight: inherit !important; }
+[data-testid="stTab"][aria-selected="true"] { color: var(--text) !important; font-weight: 600 !important; }
+[data-testid="stTab"] .react-aria-SelectionIndicator { background: var(--accent) !important; height: 2px; }
 
 /* ── Tarjetas KPI ─────────────────────────────────────────── */
 .pm-card {
@@ -373,26 +393,33 @@ code { font-family: var(--mono); color: var(--accent); background: rgba(227,178,
 .stButton > button:disabled, [data-testid^="stBaseButton"]:disabled { opacity: 0.4 !important; }
 
 /* ── Campos ───────────────────────────────────────────────── */
-div[data-baseweb="input"] > div, div[data-baseweb="base-input"],
-div[data-baseweb="select"] > div, div[data-baseweb="textarea"] {
+/* Streamlit >= 1.67 dibuja los campos con react-aria (ya no existe data-baseweb) */
+[data-testid="stTextInputRootElement"], [data-testid="stNumberInputContainer"], [data-testid="stTextAreaRootElement"],
+[data-testid="stSelectbox"] [role="group"][data-rac], [data-testid="stMultiSelect"] [role="group"][data-rac] {
     background: rgba(236,232,223,0.03) !important;
     border: 1px solid var(--border) !important;
     border-radius: var(--radius-sm) !important;
     color: var(--text) !important;
 }
-div[data-baseweb="input"] > div:focus-within, div[data-baseweb="select"] > div:focus-within,
-div[data-baseweb="textarea"]:focus-within {
+[data-testid="stTextInputRootElement"]:focus-within, [data-testid="stNumberInputContainer"]:focus-within,
+[data-testid="stTextAreaRootElement"]:focus-within,
+[data-testid="stSelectbox"] [role="group"][data-rac]:focus-within, [data-testid="stMultiSelect"] [role="group"][data-rac]:focus-within {
     border-color: var(--accent) !important; box-shadow: 0 0 0 3px rgba(227,178,60,0.12) !important;
 }
 [data-testid="stWidgetLabel"] p, .stRadio > label p, .stSelectbox label p {
     font-size: 0.78rem !important; color: var(--text-2) !important; font-weight: 500 !important;
 }
 [data-testid="stNumberInput"] input, [data-testid="stDateInput"] input { font-family: var(--mono) !important; }
-[data-baseweb="tag"] {
+/* 1.69 mete las etiquetas del multiselect en una sola fila con scroll; se restituye el ajuste en varias líneas */
+[data-testid="stMultiSelectTagsContainer"] { flex-wrap: wrap !important; overflow: visible !important; align-content: flex-start; padding-bottom: 5px; }
+[data-testid="stMultiSelect"] [role="group"][data-rac] { height: auto !important; max-height: none !important; min-height: 40px; }
+[data-testid="stNumberInputStepDown"] { border-left: 1px solid var(--border); border-radius: 0; }   /* el separador entre el campo y los botones − / + */
+[data-testid="stRadioGroup"][data-orientation="horizontal"] { row-gap: 0; }   /* 1.69 separa 16 px las filas de un radio horizontal que se parte en líneas */
+[data-testid="stMultiSelect"] [data-tag] {
     background: rgba(227,178,60,0.14) !important; border: 1px solid rgba(227,178,60,0.3) !important;
     border-radius: 4px !important;
 }
-[data-baseweb="tag"] span { color: var(--text) !important; font-family: var(--mono); font-size: 0.74rem; }
+[data-testid="stMultiSelect"] [data-tag] span { color: var(--text) !important; font-family: var(--mono); font-size: 0.74rem; }
 
 /* ── Contenedores nativos ─────────────────────────────────── */
 [data-testid="stVerticalBlockBorderWrapper"] {

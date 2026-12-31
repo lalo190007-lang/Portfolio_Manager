@@ -282,7 +282,7 @@ def render_vs_index(blk: dict | None, pnl: dict, txns: pd.DataFrame, bench: str,
     dv = tb.get("dividends_value")
     base = (f"ⓘ Dividendos: el gemelo usa precios ajustados e incluye los dividendos reinvertidos de {bench}"
             + ("" if dv is None else f" (≈ {'•••' if private else money(dv)}"
-               + (f", {dv / tb['bench_pnl']:.0%} de su ganancia" if tb["bench_pnl"] > 0 else "") + ")") + ". ")
+               + (f", {round(dv / tb['bench_pnl'], 6) + 0.0:.0%} de su ganancia" if tb["bench_pnl"] > 0 else "") + ")") + ". ")
     if dv is None:
         base += "No se pudo obtener el precio sin ajustar para separarlos. "
     if pnl["dividends"] <= 0:

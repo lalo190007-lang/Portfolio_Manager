@@ -1,6 +1,8 @@
 # Versiones mínimas (no exactas): forzar una versión vieja obligaba a Streamlit
 # Cloud a reinstalar y la app no arrancaba con el Python del servidor.
-streamlit>=1.51
+# Única excepción: Streamlit lleva tope (<1.70) porque cambia el tema y el CSS interno entre versiones menores
+# y la app personaliza ambos; se sube a propósito, revisando capturas. Requiere Python >= 3.11.
+streamlit>=1.69,<1.70
 yfinance>=0.2.61
 pandas>=2.2
 numpy>=1.26

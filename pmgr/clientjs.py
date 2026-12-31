@@ -83,7 +83,7 @@ _JS = r"""
 
   // ── Barra de resumen fija ──
   // La barra original NO se toca (se queda en el flujo, sin sticky ni fixed). Al bajar y salir de la pantalla, se muestra
-  // una copia en <body> con fondo opaco, fija bajo el encabezado y por encima de todo; al subir, la copia se oculta.
+  // una copia en el body con fondo opaco, fija bajo el encabezado y por encima de todo; al subir, la copia se oculta.
   function sticky() {
     var bar = D.querySelector('.pm-sticky:not(#pm-sticky-clone)');
     var clone = D.getElementById('pm-sticky-clone');
