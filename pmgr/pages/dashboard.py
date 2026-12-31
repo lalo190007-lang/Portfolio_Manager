@@ -319,148 +319,10 @@ def tab_dashboard() -> None:
         _fl_est = [t for lvl, t in _pnl["flags"] if lvl != "warn" and _pnl["estimated"] and "ESTIMADOS" in t]
         if _fl_est:
             add_notice("est_deposits", "⚠️ " + md_safe(_mask(" · ".join(_fl_est))))
-    if _monthly_hero:
-        st.markdown(calendar_html(_monthly_hero, _monthly_bench, bench), unsafe_allow_html=True)
-
-    CHART_COLORS = [C_BLUE, C_GREEN, C_GOLD, C_PURPLE, C_ORANGE, C_PINK, C_CYAN, C_GREEN_MD,
-                    C_GOLD_LT, C_PURPLE_LT, C_RED, C_CYAN_LT]
-    # La curva y la dona comparten altura (crece con el número de posiciones) para que no queden huecos
-    H1 = int(max(390, min(600, 100 + 31 * len(df_live))))
-
-    # ── Barra de herramientas de la curva: rango de tiempo + resumen contra el benchmark ──
-    pw = bw = ws = None
-    if port_c is not None and len(port_c) > 1:
-        t_rng, t_stats = st.columns([1.25, 2.4], vertical_alignment="center")
-        with t_rng:
-            _rng = st.radio("Rango de tiempo", WINDOWS, key="dash_range", horizontal=True,
-                            label_visibility="collapsed")
-        pw, bw, ws = rebase_window(port_c, bench_c, _rng)
-        _sc = C_GREEN if ws["port_ret"] >= 0 else C_RED
-        _stats = (f'<span class="pm-ws"><span style="color:{C_GOLD};">●</span> Portafolio'
-                  f'<b style="--c:{_sc};">{ws["port_ret"]:+.1%}</b></span>')
-        if ws["bench_ret"] is not None:
-            _stats += (f'<span class="pm-ws"><span style="color:{C_MUTED};">┄</span> {bench}'
-                       f'<b style="--c:{C_TEXT2};">{ws["bench_ret"]:+.1%}</b></span>')
-            _ac = C_GREEN if ws["alpha_pts"] >= 0 else C_RED
-            _stats += (f'<span class="pm-ws">Diferencia<b style="--c:{_ac};">{ws["alpha_pts"]:+.1f} pts</b></span>')
-        if ws["full"]:
-            _stats += '<span class="pm-ws">desde tu primera compra</span>'
-        with t_stats:
-            st.markdown(f'<div class="pm-wstats">{_stats}</div>', unsafe_allow_html=True)
-
-    col_line, col_donut = st.columns([3, 2], gap="small")
-
-    with col_line:
-        if pw is not None and len(pw) > 0:
-            with st.container(key="dash_twr"):
-                fig_l = go.Figure()
-                _all_vals = list(pw.values) + (list(bw.values) if bw is not None else [])
-                _y_min, _y_max = min(_all_vals), max(_all_vals)
-                _y_pad = max((_y_max - _y_min) * 0.12, 2)
-                _up = float(pw.iloc[-1]) >= 100
-                _lc = C_GOLD if _up else C_RED
-                _rgb = RGB_GOLD if _up else RGB_RED
-                if bw is not None:
-                    fig_l.add_trace(go.Scatter(
-                        x=bw.index, y=bw.values, name=bench, mode="lines",
-                        line=dict(color=f"rgba({RGB_MUTED},0.65)", width=1.3, dash="dot"),
-                        hovertemplate=f"<b>{bench}</b>: %{{y:.1f}}<extra></extra>"))
-                fig_l.add_trace(go.Scatter(
-                    x=pw.index, y=pw.values, name="Portafolio", mode="lines",
-                    line=dict(color=_lc, width=2.6, shape="spline", smoothing=0.5),
-                    fill="tozeroy", fillgradient=dict(type="vertical", colorscale=[[0, f"rgba({_rgb},0)"],
-                                                                                    [1, f"rgba({_rgb},0.32)"]]),
-                    hovertemplate="Portafolio: <b>%{y:.1f}</b><extra></extra>"))
-                _last = float(pw.iloc[-1])
-                fig_l.add_trace(go.Scatter(x=[pw.index[-1]], y=[_last], mode="markers", showlegend=False, hoverinfo="skip",
-                                           marker=dict(color=_lc, size=9, line=dict(color=C_TEXT, width=2))))
-                fig_l.add_annotation(x=pw.index[-1], y=_last, text=f"<b>{_last - 100:+.1f}%</b>", showarrow=False,
-                                     xanchor="left", yanchor="middle", xshift=10,
-                                     font=dict(size=12, color=C_GREEN if _last >= 100 else C_RED, family=FONT_MONO_NAME))
-                if len(pw) >= 10:                                     # máximo y mínimo de la ventana
-                    for _lbl, _ix, _pos in (("máx", pw.idxmax(), "top"), ("mín", pw.idxmin(), "bottom")):
-                        fig_l.add_annotation(x=_ix, y=float(pw[_ix]), text=f"{_lbl} {float(pw[_ix]) - 100:+.0f}%",
-                                             showarrow=False, yshift=11 if _pos == "top" else -11,
-                                             font=dict(size=9, color=C_DIM, family=FONT_MONO_NAME))
-                fig_l.add_hline(y=100, line_width=1, line_dash="dot", line_color=f"rgba({RGB_TEXT},0.14)")
-                fig_l.update_layout(height=H1, margin=dict(t=18, b=30, l=8, r=58), hovermode="x unified",
-                                    showlegend=False)
-                fig_l.update_xaxes(showgrid=False, zeroline=False)
-                fig_l.update_yaxes(range=[_y_min - _y_pad, _y_max + _y_pad], showgrid=True, zeroline=False)
-                show_chart(fig_l, width="stretch", config=PLOTLY_CONFIG)
-        else:
-            empty_state("Todavía no hay curva de rendimiento", "Agrega transacciones con fecha y aquí verás cómo ha evolucionado tu portafolio.", "📈")
-
-    with col_donut:
-        _donut_html = donut_html(df_live, nav, CHART_COLORS, H1 + 2)
-        if _donut_html:
-            st.markdown(_donut_html, unsafe_allow_html=True)
-
-    # ═══════════════════════════════════════════════════════════
-    # SECCIÓN 3: P&L POR POSICIÓN (barras animadas) + DRIFT
-    # ═══════════════════════════════════════════════════════════
-    _pl_rows = []
-    for _, r in df_live.iterrows():
-        t = r["Emisora"]
-        info = _realized_map.get(t, {})
-        real = float(info.get("realized_pnl", 0.0)) + float(info.get("dividends", 0.0))
-        unreal = float(r["P&L $"])
-        _pl_rows.append({"Ticker": t, "Total": unreal + real, "Real": real, "Unreal": unreal,
-                         "Base": float(r["Invertido"]) + float(info.get("cost_sold", 0.0))})
-    _open_set = set(df_live["Emisora"])
-    for t, info in _realized_map.items():                                  # posiciones ya cerradas
-        real = float(info["realized_pnl"]) + float(info.get("dividends", 0.0))
-        if t not in _open_set and info["is_closed"] and abs(real) > 0.01:
-            _pl_rows.append({"Ticker": t, "Total": real, "Real": real, "Unreal": 0.0,
-                             "Base": float(info.get("cost_sold", 0.0))})
-    H2 = int(max(330, min(580, 110 + 27 * len(_pl_rows))))
-
-    tb_l, _tb_r = st.columns([3, 2], gap="small")
-    with tb_l:
-        _pl_mode = st.radio("P&L en", ["$", "%"], key="dash_pnl_mode", horizontal=True, label_visibility="collapsed",
-                            format_func=lambda m: "$  Dólares" if m == "$" else "%  Sobre lo invertido")
-    col_bar, col_drift_c = st.columns([3, 2], gap="small")
-
-    with col_bar:
-        _pl_html = pnl_list_html(_pl_rows, _pl_mode, H2 + 2)
-        if _pl_html:
-            st.markdown(_pl_html, unsafe_allow_html=True)
-        else:
-            empty_state("Sin P&L que mostrar", "Cuando tengas posiciones con precio verás aquí cuánto aporta cada una.", "💹")
-
-    with col_drift_c:
-        df_dr = df_live[df_live["Drift"].abs() > 0.001]
-        if tw and not df_dr.empty:
-            df_dr2 = df_dr.sort_values("Drift")
-            # Naranja = arriba del objetivo (sobra → vender) · Azul = abajo (falta → comprar)
-            _dr_colors = [C_ORANGE if v > 0 else C_BLUE for v in df_dr2["Drift"]]
-            _dr_max = float(df_dr2["Drift"].abs().max() * 100) * 1.45 + 0.5
-            fig_dr = go.Figure(go.Bar(
-                x=df_dr2["Drift"] * 100, y=df_dr2["Emisora"],
-                orientation="h",
-                marker=dict(color=_dr_colors, opacity=0.9,
-                            line=dict(width=0), cornerradius=4),
-                hovertemplate="<b>%{y}</b>: %{x:+.1f}pp vs objetivo<extra></extra>",
-                text=[f"{v:+.1f}pp" for v in df_dr2["Drift"] * 100],
-                textposition="outside", cliponaxis=False,
-                textfont=dict(size=10, color=C_TEXT2, family=FONT_MONO_NAME),
-            ))
-            fig_dr.update_layout(
-                title=dict(text=f"Drift vs objetivo · <span style='color:{C_ORANGE}'>■</span> sobra "
-                                f"· <span style='color:{C_BLUE}'>■</span> falta"),
-                height=H2 + 2, margin=dict(t=44, b=20, l=60, r=20),
-                showlegend=False, hovermode="y unified",
-            )
-            fig_dr.update_xaxes(showgrid=True, zeroline=True, zerolinecolor=f"rgba({RGB_TEXT},0.25)",
-                                ticksuffix="pp", range=[-_dr_max, _dr_max])
-            fig_dr.update_yaxes(showgrid=False, zeroline=False)
-            show_chart(fig_dr, width="stretch", config=PLOTLY_CONFIG)
-        else:
-            empty_state("Define tus pesos objetivo", "En Rebalanceo → Mis pesos objetivo puedes fijarlos y aquí verás cuánto te desvías de cada uno.", "🎯")
 
     # ═══════════════════════════════════════════════════════════
     # ═══════════════════════════════════════════════════════════
-    # SECCIÓN 3.5: MARKET PULSE — Movimiento diario de cada acción
+    # SECCIÓN 2: TUS ACCIONES (Market Pulse) — Movimiento diario de cada acción, con valor en USD y P&L %
     # ═══════════════════════════════════════════════════════════
     # ── Refresh button + header + toggle ─────────────────────
     hdr_col, tog_col, btn_col = st.columns([4, 1, 1])
@@ -468,19 +330,19 @@ def tab_dashboard() -> None:
         st.markdown(
             "<div style='font-size:0.72rem;font-weight:700;letter-spacing:1.2px;"
             f"color:var(--accent, {C_BLUE});text-transform:uppercase;"
-            f"font-family:{FONT_MONO};margin:18px 0 10px;position:relative;"
+            f"font-family:{FONT_MONO};margin:6px 0 4px;position:relative;"
             f"padding-bottom:8px;border-bottom:1px solid rgba({RGB_TEXT},0.07);'>"
-            "<span class='live-dot'></span>MARKET PULSE — MOVIMIENTO DIARIO"
+            "<span class='live-dot'></span>TUS ACCIONES — MOVIMIENTO DIARIO"
             "<div style='position:absolute;bottom:-1px;left:0;width:36px;height:2px;"
             f"background:linear-gradient(90deg,{C_BLUE},rgba({RGB_BLUE},0));border-radius:2px;'>"
             "</div></div>",
             unsafe_allow_html=True)
     with tog_col:
-        st.markdown("<div style='margin-top:14px;'></div>", unsafe_allow_html=True)
+        st.markdown("<div style='margin-top:6px;'></div>", unsafe_allow_html=True)
         _pulse_table_mode = st.toggle("Tabla", key="pulse_table_mode",
                                       help="Alternar entre tarjetas y tabla compacta")
     with btn_col:
-        st.markdown("<div style='margin-top:14px;'></div>", unsafe_allow_html=True)
+        st.markdown("<div style='margin-top:6px;'></div>", unsafe_allow_html=True)
         if st.button("🔄 Refresh", key="pulse_refresh",
                      help="Actualiza los precios del Market Pulse ahora mismo"):
             fetch_pulse_data.clear()
@@ -583,6 +445,7 @@ def tab_dashboard() -> None:
         open_arr = "▲" if chg_open >= 0 else "▼"
         has_open = pd_.get("day_open", 0) > 0
         pnl_val  = float(row_data["P&L $"])
+        pnl_pct  = float(row_data["P&L %"])
         pnl_clr  = C_GREEN if pnl_val >= 0 else C_RED
         weight_w = min(100, int(float(row_data["Peso"]) * 100 * 4))  # scale for bar
 
@@ -640,18 +503,22 @@ def tab_dashboard() -> None:
             f'<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:4px;">'
             f'{badges_html}'
             f'</div>'
-            f'<div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;">'
+            f'<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-top:8px;">'
             f'<div>'
             f'<div style="font-size:0.62rem;color:{C_DIM};font-family:{FONT_MONO};'
             f'text-transform:uppercase;letter-spacing:.5px;">P&amp;L</div>'
             f'<div style="font-family:{FONT_MONO};font-weight:700;font-size:0.88rem;'
-            f'color:{pnl_clr};">${pnl_val:+,.2f}</div>'
+            f'color:{pnl_clr};">{pnl_pct:+.2%}</div>'
+            f'<div style="font-family:{FONT_MONO};font-size:0.68rem;color:{pnl_clr};opacity:.85;">'
+            f'${pnl_val:+,.2f}</div>'
             f'</div>'
             f'<div style="text-align:right;">'
             f'<div style="font-size:0.62rem;color:{C_DIM};font-family:{FONT_MONO};'
-            f'text-transform:uppercase;letter-spacing:.5px;">CARTERA</div>'
+            f'text-transform:uppercase;letter-spacing:.5px;">VALOR</div>'
             f'<div style="font-family:{FONT_MONO};font-weight:700;font-size:0.88rem;'
-            f'color:{C_TEXT2};">{float(row_data["Peso"]):.1%}</div>'
+            f'color:{C_TEXT};">${float(row_data["Valor"]):,.2f}</div>'
+            f'<div style="font-family:{FONT_MONO};font-size:0.68rem;color:{C_TEXT2};">'
+            f'{float(row_data["Peso"]):.1%} cartera</div>'
             f'</div>'
             f'</div>'
             f'<div style="height:3px;background:rgba({RGB_TEXT},0.05);border-radius:2px;margin-top:6px;overflow:hidden;">'
@@ -670,12 +537,13 @@ def tab_dashboard() -> None:
             _pc   = _ppd.get("change_vs_prev", _ppd.get("change_1d", 0.0)) or 0.0
             _pr   = _ppd.get("price", float(_rd["Precio"]))
             _rsi  = _ppd.get("rsi14")
-            _pnl  = float(_rd["P&L $"])
+            _val  = float(_rd["Valor"])
+            _pnl_row = float(_rd["P&L $"])
             _pnlp = float(_rd["P&L %"])
             _peso = float(_rd["Peso"])
             _dc   = C_GREEN if _pc >= 0 else C_RED
             _pc_arr = "▲" if _pc >= 0 else "▼"
-            _pnl_c = C_GREEN if _pnl >= 0 else C_RED
+            _pnl_c = C_GREEN if _pnl_row >= 0 else C_RED
             _rsi_c = (C_RED if (_rsi or 50) >= 70 else
                       C_GREEN if (_rsi or 50) <= 30 else C_MUTED)
             _rsi_s = f"{_rsi:.0f}" if _rsi else "—"
@@ -687,6 +555,8 @@ def tab_dashboard() -> None:
              font-size:0.88rem;color:{C_BLUE};white-space:nowrap;">{_tt}</td>
   <td style="padding:10px 16px;font-family:{FONT_MONO};font-weight:700;
              font-size:0.88rem;color:{C_TEXT};white-space:nowrap;">${_pr:,.2f}</td>
+  <td style="padding:10px 16px;font-family:{FONT_MONO};font-weight:600;
+             font-size:0.86rem;color:{C_TEXT};white-space:nowrap;">${_val:,.2f}</td>
   <td style="padding:10px 12px;font-family:{FONT_MONO};font-size:0.88rem;
              font-weight:700;color:{_dc};white-space:nowrap;">
     {_pc_arr} {abs(_pc):.2%}</td>
@@ -717,6 +587,7 @@ def tab_dashboard() -> None:
     <thead><tr>
       <th style="{_th2}">Ticker</th>
       <th style="{_th2}">Precio</th>
+      <th style="{_th2}">Valor</th>
       <th style="{_th2}">Hoy</th>
       <th style="{_th2}">P&amp;L</th>
       <th style="{_th2}">RSI</th>
@@ -735,139 +606,144 @@ def tab_dashboard() -> None:
 </div>
 """, unsafe_allow_html=True)
 
-    # SECCIÓN 4: TABLA DE POSICIONES
+    CHART_COLORS = [C_BLUE, C_GREEN, C_GOLD, C_PURPLE, C_ORANGE, C_PINK, C_CYAN, C_GREEN_MD,
+                    C_GOLD_LT, C_PURPLE_LT, C_RED, C_CYAN_LT]
+    # La curva y la dona comparten altura (crece con el número de posiciones) para que no queden huecos
+    H1 = int(max(390, min(600, 100 + 31 * len(df_live))))
+
+    # ── Barra de herramientas de la curva: rango de tiempo + resumen contra el benchmark ──
+    pw = bw = ws = None
+    if port_c is not None and len(port_c) > 1:
+        t_rng, t_stats = st.columns([1.25, 2.4], vertical_alignment="center")
+        with t_rng:
+            _rng = st.radio("Rango de tiempo", WINDOWS, key="dash_range", horizontal=True,
+                            label_visibility="collapsed")
+        pw, bw, ws = rebase_window(port_c, bench_c, _rng)
+        _sc = C_GREEN if ws["port_ret"] >= 0 else C_RED
+        _stats = (f'<span class="pm-ws"><span style="color:{C_GOLD};">●</span> Portafolio'
+                  f'<b style="--c:{_sc};">{ws["port_ret"]:+.1%}</b></span>')
+        if ws["bench_ret"] is not None:
+            _stats += (f'<span class="pm-ws"><span style="color:{C_MUTED};">┄</span> {bench}'
+                       f'<b style="--c:{C_TEXT2};">{ws["bench_ret"]:+.1%}</b></span>')
+            _ac = C_GREEN if ws["alpha_pts"] >= 0 else C_RED
+            _stats += (f'<span class="pm-ws">Diferencia<b style="--c:{_ac};">{ws["alpha_pts"]:+.1f} pts</b></span>')
+        if ws["full"]:
+            _stats += '<span class="pm-ws">desde tu primera compra</span>'
+        with t_stats:
+            st.markdown(f'<div class="pm-wstats">{_stats}</div>', unsafe_allow_html=True)
+
+    col_line, col_donut = st.columns([3, 2], gap="small")
+
+    with col_line:
+        if pw is not None and len(pw) > 0:
+            with st.container(key="dash_twr"):
+                fig_l = go.Figure()
+                _all_vals = list(pw.values) + (list(bw.values) if bw is not None else [])
+                _y_min, _y_max = min(_all_vals), max(_all_vals)
+                _y_pad = max((_y_max - _y_min) * 0.12, 2)
+                _up = float(pw.iloc[-1]) >= 100
+                _lc = C_GOLD if _up else C_RED
+                _rgb = RGB_GOLD if _up else RGB_RED
+                if bw is not None:
+                    fig_l.add_trace(go.Scatter(
+                        x=bw.index, y=bw.values, name=bench, mode="lines",
+                        line=dict(color=f"rgba({RGB_MUTED},0.65)", width=1.3, dash="dot"),
+                        hovertemplate=f"<b>{bench}</b>: %{{y:.1f}}<extra></extra>"))
+                fig_l.add_trace(go.Scatter(
+                    x=pw.index, y=pw.values, name="Portafolio", mode="lines",
+                    line=dict(color=_lc, width=2.6, shape="spline", smoothing=0.5),
+                    fill="tozeroy", fillgradient=dict(type="vertical", colorscale=[[0, f"rgba({_rgb},0)"],
+                                                                                    [1, f"rgba({_rgb},0.32)"]]),
+                    hovertemplate="Portafolio: <b>%{y:.1f}</b><extra></extra>"))
+                _last = float(pw.iloc[-1])
+                fig_l.add_trace(go.Scatter(x=[pw.index[-1]], y=[_last], mode="markers", showlegend=False, hoverinfo="skip",
+                                           marker=dict(color=_lc, size=9, line=dict(color=C_TEXT, width=2))))
+                fig_l.add_annotation(x=pw.index[-1], y=_last, text=f"<b>{_last - 100:+.1f}%</b>", showarrow=False,
+                                     xanchor="left", yanchor="middle", xshift=10,
+                                     font=dict(size=12, color=C_GREEN if _last >= 100 else C_RED, family=FONT_MONO_NAME))
+                if len(pw) >= 10:                                     # máximo y mínimo de la ventana
+                    for _lbl, _ix, _pos in (("máx", pw.idxmax(), "top"), ("mín", pw.idxmin(), "bottom")):
+                        fig_l.add_annotation(x=_ix, y=float(pw[_ix]), text=f"{_lbl} {float(pw[_ix]) - 100:+.0f}%",
+                                             showarrow=False, yshift=11 if _pos == "top" else -11,
+                                             font=dict(size=9, color=C_DIM, family=FONT_MONO_NAME))
+                fig_l.add_hline(y=100, line_width=1, line_dash="dot", line_color=f"rgba({RGB_TEXT},0.14)")
+                fig_l.update_layout(height=H1, margin=dict(t=18, b=30, l=8, r=58), hovermode="x unified",
+                                    showlegend=False)
+                fig_l.update_xaxes(showgrid=False, zeroline=False)
+                fig_l.update_yaxes(range=[_y_min - _y_pad, _y_max + _y_pad], showgrid=True, zeroline=False)
+                show_chart(fig_l, width="stretch", config=PLOTLY_CONFIG)
+        else:
+            empty_state("Todavía no hay curva de rendimiento", "Agrega transacciones con fecha y aquí verás cómo ha evolucionado tu portafolio.", "📈")
+
+    with col_donut:
+        _donut_html = donut_html(df_live, nav, CHART_COLORS, H1 + 2)
+        if _donut_html:
+            st.markdown(_donut_html, unsafe_allow_html=True)
+
+    if _monthly_hero:
+        st.markdown(calendar_html(_monthly_hero, _monthly_bench, bench), unsafe_allow_html=True)
+
     # ═══════════════════════════════════════════════════════════
-    st.markdown(
-        "<div style='font-size:0.72rem;font-weight:700;letter-spacing:1.2px;"
-        f"color:{C_BLUE};text-transform:uppercase;font-family:{FONT_MONO};"
-        "margin:20px 0 10px;position:relative;padding-bottom:8px;"
-        f"border-bottom:1px solid rgba({RGB_TEXT},0.07);'>"
-        "MIS POSICIONES"
-        "<div style='position:absolute;bottom:-1px;left:0;width:36px;height:2px;"
-        f"background:linear-gradient(90deg,{C_BLUE},rgba({RGB_BLUE},0));border-radius:2px;'>"
-        "</div></div>",
-        unsafe_allow_html=True)
+    # SECCIÓN 3: P&L POR POSICIÓN (barras animadas) + DRIFT
+    # ═══════════════════════════════════════════════════════════
+    _pl_rows = []
+    for _, r in df_live.iterrows():
+        t = r["Emisora"]
+        info = _realized_map.get(t, {})
+        real = float(info.get("realized_pnl", 0.0)) + float(info.get("dividends", 0.0))
+        unreal = float(r["P&L $"])
+        _pl_rows.append({"Ticker": t, "Total": unreal + real, "Real": real, "Unreal": unreal,
+                         "Base": float(r["Invertido"]) + float(info.get("cost_sold", 0.0))})
+    _open_set = set(df_live["Emisora"])
+    for t, info in _realized_map.items():                                  # posiciones ya cerradas
+        real = float(info["realized_pnl"]) + float(info.get("dividends", 0.0))
+        if t not in _open_set and info["is_closed"] and abs(real) > 0.01:
+            _pl_rows.append({"Ticker": t, "Total": real, "Real": real, "Unreal": 0.0,
+                             "Base": float(info.get("cost_sold", 0.0))})
+    H2 = int(max(330, min(580, 110 + 27 * len(_pl_rows))))
 
-    # ── HTML table with inline mini-sparklines ────────────────
-    _rows_pos = ""
-    for _, _rd in df_live.iterrows():
-        _t       = str(_rd["Emisora"])
-        _pd      = pulse.get(_t, {})
-        _spark   = [v for v in _pd.get("spark_prices", [])
-                    if isinstance(v, (int, float)) and np.isfinite(v)]
-        _price   = float(_rd["Precio"])
-        _pnl_pct = float(_rd["P&L %"])
-        _day_pct = float(_rd["Var. Día %"])
-        _peso    = float(_rd["Peso"])
-        _valor   = float(_rd["Valor"])
-        _pnl_usd = float(_rd["P&L $"])
-        _shares  = float(_rd["Títulos"])
-        _avg     = float(_rd["Cto. Prom."])
-        _drift   = float(_rd.get("Drift", 0) or 0)
+    tb_l, _tb_r = st.columns([3, 2], gap="small")
+    with tb_l:
+        _pl_mode = st.radio("P&L en", ["$", "%"], key="dash_pnl_mode", horizontal=True, label_visibility="collapsed",
+                            format_func=lambda m: "$  Dólares" if m == "$" else "%  Sobre lo invertido")
+    col_bar, col_drift_c = st.columns([3, 2], gap="small")
 
-        _pnl_rgb  = "63,191,143" if _pnl_pct >= 0 else "226,103,74"
-        _pnl_clr  = C_GREEN  if _pnl_pct >= 0 else C_RED
-        _day_clr  = C_GREEN  if _day_pct >= 0 else C_RED
-        _day_arr  = "▲"        if _day_pct >= 0 else "▼"
-        _drclr    = (C_GREEN if _drift > 0.005 else
-                     C_RED if _drift < -0.005 else C_MUTED)
+    with col_bar:
+        _pl_html = pnl_list_html(_pl_rows, _pl_mode, H2 + 2)
+        if _pl_html:
+            st.markdown(_pl_html, unsafe_allow_html=True)
+        else:
+            empty_state("Sin P&L que mostrar", "Cuando tengas posiciones con precio verás aquí cuánto aporta cada una.", "💹")
 
-        _mini = ""
-        if len(_spark) >= 4:
-            _ws, _hs = 80, 28
-            _lo, _hi = min(_spark), max(_spark)
-            _rng = _hi - _lo if _hi != _lo else 1.0
-            _sc  = C_GREEN if _day_pct >= 0 else C_RED
-            _fid = f"spf_{_t.replace('-','').replace('.','')}"
-            _pts = " ".join(
-                f"{i*(_ws/(len(_spark)-1)):.1f},{_hs-(_v-_lo)/_rng*(_hs-3):.1f}"
-                for i, _v in enumerate(_spark))
-            _pf  = f"0,{_hs} " + _pts + f" {_ws},{_hs}"
-            _ly  = f"{_hs-(_spark[-1]-_lo)/_rng*(_hs-3):.1f}"
-            _mini = (
-                f'<svg width="{_ws}" height="{_hs}" viewBox="0 0 {_ws} {_hs}" '
-                f'preserveAspectRatio="none">'
-                f'<defs><linearGradient id="{_fid}" x1="0" y1="0" x2="0" y2="1">'
-                f'<stop offset="0%" stop-color="{_sc}" stop-opacity=".18"/>'
-                f'<stop offset="100%" stop-color="{_sc}" stop-opacity="0"/>'
-                f'</linearGradient></defs>'
-                f'<polygon points="{_pf}" fill="url(#{_fid})"/>'
-                f'<polyline points="{_pts}" fill="none" stroke="{_sc}" '
-                f'stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>'
-                f'<circle cx="{_ws}" cy="{_ly}" r="2.5" fill="{_sc}"/>'
-                f'</svg>'
+    with col_drift_c:
+        df_dr = df_live[df_live["Drift"].abs() > 0.001]
+        if tw and not df_dr.empty:
+            df_dr2 = df_dr.sort_values("Drift")
+            # Naranja = arriba del objetivo (sobra → vender) · Azul = abajo (falta → comprar)
+            _dr_colors = [C_ORANGE if v > 0 else C_BLUE for v in df_dr2["Drift"]]
+            _dr_max = float(df_dr2["Drift"].abs().max() * 100) * 1.45 + 0.5
+            fig_dr = go.Figure(go.Bar(
+                x=df_dr2["Drift"] * 100, y=df_dr2["Emisora"],
+                orientation="h",
+                marker=dict(color=_dr_colors, opacity=0.9,
+                            line=dict(width=0), cornerradius=4),
+                hovertemplate="<b>%{y}</b>: %{x:+.1f}pp vs objetivo<extra></extra>",
+                text=[f"{v:+.1f}pp" for v in df_dr2["Drift"] * 100],
+                textposition="outside", cliponaxis=False,
+                textfont=dict(size=10, color=C_TEXT2, family=FONT_MONO_NAME),
+            ))
+            fig_dr.update_layout(
+                title=dict(text=f"Drift vs objetivo · <span style='color:{C_ORANGE}'>■</span> sobra "
+                                f"· <span style='color:{C_BLUE}'>■</span> falta"),
+                height=H2 + 2, margin=dict(t=44, b=20, l=60, r=20),
+                showlegend=False, hovermode="y unified",
             )
-
-        _pw = min(100, _peso * 100 * 4)
-        _rows_pos += f"""
-<tr onmouseover="this.style.background='rgba({RGB_TEXT},0.025)'"
-    onmouseout="this.style.background='transparent'"
-    style="border-bottom:1px solid rgba({RGB_TEXT},0.04);transition:background .15s;">
-  <td style="padding:12px 20px 12px 20px;white-space:nowrap;">
-    <div style="font-family:{FONT_MONO};font-weight:800;font-size:0.88rem;
-                color:{C_BLUE};background:rgba({RGB_BLUE},.1);
-                border:1px solid rgba({RGB_BLUE},.2);border-radius:6px;
-                padding:3px 10px;display:inline-block;">{_t}</div>
-    <div style="font-size:0.67rem;color:{C_DIM};font-family:{FONT_MONO};
-                margin-top:3px;">{_shares:.4f} × ${_avg:,.2f}</div>
-  </td>
-  <td style="padding:10px 16px;">
-    {_mini if _mini else '<div style="width:80px;height:28px;background:rgba(236,232,223,0.025);border-radius:4px;"></div>'}
-  </td>
-  <td style="padding:10px 16px;font-family:{FONT_MONO};font-weight:700;
-             font-size:0.9rem;color:{C_TEXT};white-space:nowrap;">${_price:,.2f}</td>
-  <td style="padding:10px 12px;white-space:nowrap;">
-    <div style="background:rgba({_pnl_rgb},.1);color:{_pnl_clr};
-                border:1px solid rgba({_pnl_rgb},.22);border-radius:20px;
-                padding:3px 10px;font-family:{FONT_MONO};
-                font-size:0.82rem;font-weight:700;display:inline-block;">
-      {_pnl_pct*100:+.2f}%</div>
-    <div style="font-size:0.68rem;color:{C_DIM};font-family:{FONT_MONO};
-                margin-top:2px;">${_pnl_usd:+,.2f}</div>
-  </td>
-  <td style="padding:10px 12px;font-family:{FONT_MONO};font-size:0.86rem;
-             font-weight:700;color:{_day_clr};white-space:nowrap;">
-    {_day_arr} {abs(_day_pct*100):.2f}%</td>
-  <td style="padding:10px 16px;font-family:{FONT_MONO};font-size:0.86rem;
-             color:{C_TEXT};font-weight:600;white-space:nowrap;">${_valor:,.2f}</td>
-  <td style="padding:10px 20px 10px 16px;min-width:130px;">
-    <div style="display:flex;align-items:center;gap:8px;">
-      <div style="flex:1;background:rgba({RGB_TEXT},0.06);border-radius:4px;
-                  height:4px;overflow:hidden;min-width:60px;">
-        <div style="width:{_pw:.0f}%;height:100%;background:{C_BLUE};border-radius:4px;"></div>
-      </div>
-      <span style="font-family:{FONT_MONO};font-size:0.76rem;color:{C_MUTED};
-                   white-space:nowrap;min-width:38px;text-align:right;">
-        {_peso*100:.1f}%</span>
-    </div>
-  </td>
-  <td style="padding:10px 20px 10px 12px;font-family:{FONT_MONO};
-             font-size:0.82rem;font-weight:600;color:{_drclr};white-space:nowrap;">
-    {f'{_drift*100:+.1f}pp' if abs(_drift) > 0.001 else '—'}</td>
-</tr>"""
-
-    _th = (f"padding:10px 16px;text-align:left;font-family:{FONT_MONO};"
-           f"font-size:0.67rem;font-weight:700;color:{C_DIM};text-transform:uppercase;"
-           f"letter-spacing:.9px;border-bottom:1px solid rgba({RGB_TEXT},0.07);"
-           f"background:rgba({RGB_TEXT},0.025);white-space:nowrap;")
-    st.markdown(f"""
-<div style="border-radius:20px;overflow:hidden;border:1px solid rgba({RGB_TEXT},0.07);
-            margin-bottom:8px;">
-  <table style="width:100%;border-collapse:collapse;">
-    <thead><tr>
-      <th style="{_th}padding-left:20px;">Emisora</th>
-      <th style="{_th}">Intradía</th>
-      <th style="{_th}">Precio</th>
-      <th style="{_th}padding-left:12px;">P&amp;L</th>
-      <th style="{_th}padding-left:12px;">Hoy</th>
-      <th style="{_th}">Valor</th>
-      <th style="{_th}">Peso</th>
-      <th style="{_th}padding-right:20px;">Drift</th>
-    </tr></thead>
-    <tbody>{_rows_pos}</tbody>
-  </table>
-</div>
-""", unsafe_allow_html=True)
+            fig_dr.update_xaxes(showgrid=True, zeroline=True, zerolinecolor=f"rgba({RGB_TEXT},0.25)",
+                                ticksuffix="pp", range=[-_dr_max, _dr_max])
+            fig_dr.update_yaxes(showgrid=False, zeroline=False)
+            show_chart(fig_dr, width="stretch", config=PLOTLY_CONFIG)
+        else:
+            empty_state("Define tus pesos objetivo", "En Rebalanceo → Mis pesos objetivo puedes fijarlos y aquí verás cuánto te desvías de cada uno.", "🎯")
 
     # ═══════════════════════════════════════════════════════════
     # SECCIÓN 4.5: EARNINGS CALENDAR + DIVIDENDOS

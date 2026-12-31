@@ -1,4 +1,4 @@
-"""Barra de resumen fija: valor, cambio del día, P&L total, estado del mercado y de los datos."""
+"""Barra de resumen fija: valor, cambio del día, P&L total y estado de los datos (el del mercado va en la cabecera)."""
 
 import html
 
@@ -29,8 +29,6 @@ from pmgr.theme import (
     C_RED,
 )
 
-_MKT = {"open": ("ABIERTO", C_GREEN), "pre": ("PRE-MARKET", C_GOLD), "post": ("AFTER-HOURS", C_ORANGE),
-        "closed": ("CERRADO", C_MUTED), "weekend": ("FIN DE SEMANA", C_MUTED), "holiday": ("FERIADO", C_RED)}
 _USD = "&#36;"          # dos "$" en una línea de markdown se interpretarían como LaTeX
 
 
@@ -78,7 +76,6 @@ def render_summary_bar() -> None:
             ret_txt += f" · {_signed(tot['total_pnl'])[0]}"
         if pnl["estimated"]:
             ret_txt += " est."
-    label, mclr = _MKT[mkt["status"]]
     d_clr = {"ok": C_GREEN, "warn": C_ORANGE, "bad": C_RED}[health["level"]]
     if health["level"] == "ok":
         d_txt = "Datos en vivo" if health["live"] else f"Datos al cierre del {_fmt_dia(mkt['last_session'])}"
@@ -94,9 +91,8 @@ def render_summary_bar() -> None:
                           quote=True)
     parts += [cell("Hoy", day_txt, day_c),
               f"<span title='{pnl_tip}'>{cell('P&amp;L total', ret_txt, ret_c)}</span>"]
-    status = (f"<span class='pm-st-r pm-st-hide-sm' title='{tip}'><span class='pm-st-dot' style='background:{mclr};'></span>"
-              f"<span class='pm-st-v' style='color:{mclr};'>{label}</span></span>"
-              f"<span class='pm-st-hide-sm' title='{tip}'><span class='pm-st-dot' style='background:{d_clr};'></span>"
+    # El estado del mercado (ABIERTO/CERRADO…) vive solo en la cabecera de cada página; aquí queda el estado de los datos.
+    status = (f"<span class='pm-st-r pm-st-hide-sm' title='{tip}'><span class='pm-st-dot' style='background:{d_clr};'></span>"
               f"<span class='pm-st-v' style='color:{d_clr};'>{d_txt}</span></span>")
     priv = ("<span class='pm-st-v' style='color:%s;'>🕶 modo privado</span>" % C_GOLD) if private else ""
     st.markdown(f"<div class='pm-sticky'>{sep.join(parts)}{priv}{status}</div>", unsafe_allow_html=True)
