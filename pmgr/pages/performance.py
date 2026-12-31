@@ -38,13 +38,17 @@ from pmgr.engine import (
     compute_performance_metrics,
     compute_realized_pnl,
     holdings_df,
-    legacy_pnl_numbers,
     portfolio_pnl,
 )
-from pmgr.pages.pnl_panel import render_money_panel
+from pmgr import pnl as P
+from pmgr.pages.pnl_panel import headline
 from pmgr.pages.attribution import (
     render_attribution,
-    render_opportunity_cost,
+    render_buys,
+    render_sells,
+    render_trades_missing,
+    render_vs_index,
+    twin_block,
 )
 from pmgr.perfcalc import (
     _extreme_stats,
@@ -80,11 +84,13 @@ from pmgr.theme import (
     RGB_BLACK,
     RGB_RED,
     RGB_TEXT,
+    data_table,
     kpi_card,
     section,
     show_chart,
     empty_state,
     loading,
+    style_money,
 )
 
 
@@ -98,7 +104,6 @@ def _render_position_returns(txns: pd.DataFrame, tickers: list[str], bench: str,
     """Sección de Performance: rendimiento por acción a lo largo de todo el historial."""
     if txns.empty or first_txn_date is None:
         return
-    section("RENDIMIENTO POR ACCIÓN — TODO TU HISTORIAL")
     px_all = fetch_history(tickers + [bench], str(first_txn_date), str(_today_mx()))
     curves, summ = compute_position_returns(txns, px_all, bench)
     if summ.empty:
@@ -183,8 +188,9 @@ def _render_position_returns(txns: pd.DataFrame, tickers: list[str], bench: str,
     show["Desde"] = show["Desde"].astype(str)
     show["Hasta"] = show["Hasta"].apply(lambda d: "hoy" if d is None or pd.isna(d) else str(d))
     st.dataframe(
-        show[["Ticker", "Estado", "Desde", "Hasta", "Días", "Rendimiento", "Benchmark",
-              "Diferencia", "Ganancia", "Invertido", "Sobre invertido"]],
+        style_money(show[["Ticker", "Estado", "Desde", "Hasta", "Días", "Rendimiento", "Benchmark",
+                          "Diferencia", "Ganancia", "Invertido", "Sobre invertido"]],
+                    signed=("Ganancia",), plain=("Invertido",)),
         column_config={
             "Ticker": st.column_config.TextColumn("Ticker", width="small"),
             "Estado": st.column_config.TextColumn("Estado", width="small"),
@@ -200,10 +206,9 @@ def _render_position_returns(txns: pd.DataFrame, tickers: list[str], bench: str,
                 "Vs benchmark", format="%+.1f pts",
                 help="Positivo = la acción le ganó al índice mientras la tuviste"),
             "Ganancia": st.column_config.NumberColumn(
-                "Ganancia total", format="$%+.2f",
-                help="Realizada + no realizada + dividendos"),
+                "Ganancia total", help="Realizada + no realizada + dividendos"),
             "Invertido": st.column_config.NumberColumn(
-                "Total comprado", format="$%.2f", help="Suma de todas tus compras de esa acción"),
+                "Total comprado", help="Suma de todas tus compras de esa acción"),
             "Sobre invertido": st.column_config.NumberColumn(
                 "Ganancia / comprado", format="%+.1f%%",
                 help="Ganancia total entre todo lo que compraste. Difiere del rendimiento "
@@ -278,30 +283,27 @@ def tab_performance() -> None:
         except Exception:
             _saved_custom = default_start
 
-    col_ctrl, col_bench_extra, col_info = st.columns([1, 1, 2])
-    with col_ctrl:
+    # ── Controles: período, moneda y otros índices en una sola fila ──
+    ctl_p, ctl_c, ctl_x = st.columns([1.7, 1, 1.1], vertical_alignment="bottom")
+    with ctl_p:
         period_mode = st.radio(
             "Período:",
             ["Desde primera compra", "Personalizado"],
             index=1 if _use_custom else 0,
             horizontal=True, key="perf_period_mode",
+            help="Aplica a Resumen, Riesgo y Calendario. Las tarjetas de arriba y «Contra el índice» miden siempre "
+                 "desde tu primer depósito.",
         )
-    with col_bench_extra:
-        extra_bench_raw = st.text_input(
-            "Benchmarks extra (coma):", placeholder="QQQ, IWM, SOXX",
-            key="extra_bench_input",
-            help="Compara vs múltiples índices simultáneamente",
+    with ctl_c:
+        currency = st.radio(
+            "Moneda:", ["USD", "MXN"], key="perf_ccy", horizontal=True,
+            help="MXN = lo que ganaste medido en pesos: incluye la variación del tipo de cambio. "
+                 "Aplica a las tarjetas de arriba y a los rendimientos.",
         )
-        extra_benches = [t.strip().upper() for t in extra_bench_raw.split(",") if t.strip()]
-    with col_info:
-        if first_txn_date:
-            days_since = (_today_mx() - first_txn_date).days
-            st.markdown(
-                f"<div style='font-family:var(--mono);font-size:0.82rem;color:{C_TEXT2};padding-top:28px;'>"
-                f"Primera compra: <b style='color:{C_TEXT}'>{first_txn_date}</b>"
-                f"&nbsp;·&nbsp;{days_since} días</div>",
-                unsafe_allow_html=True,
-            )
+    with ctl_x:
+        with st.popover("Comparar con otros índices", width="stretch"):
+            st.text_input("Benchmarks extra (coma):", placeholder="QQQ, IWM, SOXX", key="extra_bench_input",
+                          help="Compara vs múltiples índices simultáneamente")
 
     if period_mode == "Personalizado":
         col_d1, col_d2, col_d3 = st.columns([1, 1, 1])
@@ -326,10 +328,22 @@ def tab_performance() -> None:
         if _use_custom:
             st.session_state["perf_use_custom"] = False
 
-    currency = st.radio(
-        "Moneda de los rendimientos:", ["USD", "MXN"], key="perf_ccy", horizontal=True,
-        help="MXN = lo que ganaste medido en pesos: incluye la variación del tipo de cambio.",
-    )
+    # ── Tu dinero: cuánto pusiste y cuánto ganaste (UNA sola función: pmgr/pnl.py) ──────────────────────
+    _live_now = fetch_live_prices(tuple(sorted(hdf["Ticker"].tolist())))
+    _nav_now  = sum(float(r["Shares"]) * _live_now.get(r["Ticker"], {}).get("price", 0)
+                    for _, r in hdf.iterrows())
+    _missing_px = [r["Ticker"] for _, r in hdf.iterrows() if not _live_now.get(r["Ticker"], {}).get("price", 0)]
+    pnl = portfolio_pnl(_nav_now, txns, _missing_px)
+    blk = twin_block(txns, tickers, bench, first_txn_date, pnl)      # el gemelo en el índice (una sola vez)
+    cmp = blk["cmp"] if blk else P.compare_twin(pnl, None)
+    ccy_sel = currency
+
+    st.caption(
+        f"Período elegido: {start_dt.date()} → {end_dt.date()} ({(end_dt - start_dt).days} días); aplica a Resumen, "
+        "Riesgo y Calendario."
+        + (f" Las tarjetas de abajo y «Contra el índice» miden desde tu primer depósito ({pnl['first_date']}) y no "
+           "cambian con el período." if pnl.get("first_date") else ""))
+    headline(pnl=pnl, cmp=cmp, currency=ccy_sel, bench=bench)
 
     extra_benches = [t.strip().upper() for t in
                      st.session_state.get("extra_bench_input", "").split(",") if t.strip()]
@@ -425,448 +439,394 @@ def tab_performance() -> None:
     port_metrics  = compute_performance_metrics(port_returns, rf_rate)
     bench_metrics = compute_performance_metrics(bench_returns, rf_rate) if not bench_returns.empty else {}
 
-    # ── Tu dinero: cuánto pusiste, cuánto ganaste ─────────────
-    # La aritmética (aportado neto, P&L, XIRR, estimación de depósitos) vive en pmgr/pnl.py y es la MISMA función que usan
-    # el Dashboard y la barra de arriba.
-    _live_now = fetch_live_prices(tuple(sorted(hdf["Ticker"].tolist())))
-    _nav_now  = sum(float(r["Shares"]) * _live_now.get(r["Ticker"], {}).get("price", 0)
-                    for _, r in hdf.iterrows())
-    _missing_px = [r["Ticker"] for _, r in hdf.iterrows() if not _live_now.get(r["Ticker"], {}).get("price", 0)]
-    render_money_panel(pnl=portfolio_pnl(_nav_now, txns, _missing_px),
-                       legacy=legacy_pnl_numbers(_nav_now, hdf, txns), currency=currency)
 
-    # ── KPIs comparativos ─────────────────────────────────────
-    section("MÉTRICAS COMPARATIVAS")
-
-    # Aviso si el período es corto (anualización poco confiable)
+    # ── Cifras de rendimiento (TWR) del período elegido ──────────
+    rel = compute_relative_metrics(port_returns, bench_returns, rf_rate)
     n_days_port  = port_metrics.get("N Días", 0)
     ann_est_port = port_metrics.get("Retorno Anual Est", False)
-    if ann_est_port:
-        st.warning(
-            f"⚠️ **Período corto ({n_days_port} días de datos — menos de 1 año).** "
-            f"El Retorno Anualizado es una **proyección matemática**, no un histórico real. "
-            f"Usa el **Retorno del Período** como referencia principal."
-        )
+    port_period  = port_metrics.get("Retorno Período", 0)
+    port_ann     = port_metrics.get("Retorno Anualizado", 0)
+    bench_period = bench_metrics.get("Retorno Período", 0)
+    bench_ann    = bench_metrics.get("Retorno Anualizado", 0)
 
-    mc1, mc2 = st.columns(2)
-    with mc1:
-        st.markdown(f"**Tu Portafolio** *(TWR — sin efecto de aportaciones)*")
-        k_cols = st.columns(3)
-        # Retorno del período como métrica principal (sin anualizar, siempre real)
-        port_period = port_metrics.get("Retorno Período", 0)
-        port_ann    = port_metrics.get("Retorno Anualizado", 0)
-        ann_label   = "Retorno Anual*" if ann_est_port else "Retorno Anual"
-        with k_cols[0]:
-            color = C_GREEN if port_period >= 0 else C_RED
-            kpi_card("Retorno Período", f"{port_period:.1%}", accent=color)
-        with k_cols[1]:
-            color = C_GREEN if port_metrics.get("Sharpe Ratio", 0) > 0 else C_RED
-            kpi_card("Sharpe", f"{port_metrics.get('Sharpe Ratio', 0):.2f}", accent=color)
-        with k_cols[2]:
-            color = C_RED if port_metrics.get("Max Drawdown", 0) < 0 else C_GREEN
-            kpi_card("Max DD", f"{port_metrics.get('Max Drawdown', 0):.1%}", accent=color)
-        if ann_est_port:
-            st.caption(f"\\* Retorno anualizado proyectado: **{port_ann:.1%}** "
-                       f"(basado en {n_days_port} días — dato indicativo)")
-        else:
-            st.caption(f"Retorno anualizado: **{port_ann:.1%}**")
+    t_res, t_idx, t_risk, t_stk, t_cal = st.tabs(["Resumen", "Contra el índice", "Riesgo", "Por acción", "Calendario"])
 
-    with mc2:
-        st.markdown(f"**{bench} (Benchmark)**")
-        k_cols2 = st.columns(3)
-        bench_period = bench_metrics.get("Retorno Período", 0)
-        bench_ann    = bench_metrics.get("Retorno Anualizado", 0)
-        bench_est    = bench_metrics.get("Retorno Anual Est", False)
-        with k_cols2[0]:
-            color = C_GREEN if bench_period >= 0 else C_RED
-            kpi_card("Retorno Período", f"{bench_period:.1%}", accent=color)
-        with k_cols2[1]:
-            color = C_GREEN if bench_metrics.get("Sharpe Ratio", 0) > 0 else C_RED
-            kpi_card("Sharpe", f"{bench_metrics.get('Sharpe Ratio', 0):.2f}", accent=color)
-        with k_cols2[2]:
-            color = C_RED if bench_metrics.get("Max Drawdown", 0) < 0 else C_GREEN
-            kpi_card("Max DD", f"{bench_metrics.get('Max Drawdown', 0):.1%}", accent=color)
-        st.caption(f"Retorno anualizado: **{bench_ann:.1%}**")
-
-    # ── Riesgo frente al benchmark: beta, alfa, correlación, capturas ──
-    rel = compute_relative_metrics(port_returns, bench_returns, rf_rate)
-    if rel:
-        section(f"RIESGO Y RENDIMIENTO FRENTE A {bench}")
-
-        def _fmt(v, f):
-            return "—" if v is None or (isinstance(v, float) and np.isnan(v)) else format(v, f)
-
-        _beta, _alpha = rel["Beta"], rel["Alpha anual"]
-        _cu, _cd = rel["Captura alcista"], rel["Captura bajista"]
-        r1, r2, r3, r4, r5, r6 = st.columns(6)
-        with r1: kpi_card("Beta", _fmt(_beta, ".2f"),
-                          "más volátil que el índice" if _beta > 1.05 else
-                          "menos volátil que el índice" if _beta < 0.95 else "similar al índice",
-                          accent=C_PURPLE)
-        with r2: kpi_card("Alfa anual", _fmt(_alpha, "+.1%"), "por encima de lo que explica su beta",
-                          accent=C_GREEN if _alpha >= 0 else C_RED)
-        with r3: kpi_card("Correlación", _fmt(rel["Correlación"], ".2f"),
-                          f"R² {_fmt(rel['R²'], '.0%')} del movimiento")
-        with r4: kpi_card("Tracking error", _fmt(rel["Tracking error"], ".1%"),
-                          f"Info ratio {_fmt(rel['Information ratio'], '.2f')}")
-        with r5: kpi_card("Captura alcista", _fmt(_cu, ".0%"), "de las subidas del índice",
-                          accent=C_GREEN if not np.isnan(_cu) and _cu >= 1 else "")
-        with r6: kpi_card("Captura bajista", _fmt(_cd, ".0%"), "de las caídas del índice",
-                          accent=C_GREEN if not np.isnan(_cd) and _cd < 1 else C_RED)
-        st.caption(
-            f"**Beta {_fmt(_beta, '.2f')}:** si {bench} se mueve 1%, tu portafolio se ha movido en "
-            f"promedio {_fmt(_beta, '.2f')}%. **Alfa:** rendimiento extra que no viene de simplemente "
-            f"seguir al índice. **Capturas:** lo ideal es más de 100% en las subidas y menos de 100% "
-            f"en las caídas. Calculado con {rel['N']} días.")
-
-    # ── Rendimiento por periodo ───────────────────────────────
-    _pr_port  = _period_returns(twr_aligned)
-    _pr_bench = _period_returns(bench_norm) if not bench_norm.empty else {}
-    if _pr_port:
-        section("RENDIMIENTO POR PERIODO")
-        _th = (f"padding:8px 14px;font-size:0.62rem;letter-spacing:.8px;color:{C_DIM};"
-               "text-transform:uppercase;font-weight:700;text-align:right;")
-        _rows_pr = ""
-        for _name, _pv in _pr_port.items():
-            _bv = _pr_bench.get(_name)
-            _df = _pv - _bv if _bv is not None else None
-            _c  = lambda v: C_GREEN if v >= 0 else C_RED
-            _rows_pr += (
-                f"<tr style='border-bottom:1px solid rgba({RGB_TEXT},0.05);'>"
-                f"<td style='padding:8px 14px;color:{C_TEXT3};'>{_name}</td>"
-                f"<td style='padding:8px 14px;text-align:right;font-weight:700;color:{_c(_pv)};'>{_pv:+.1%}</td>"
-                + (f"<td style='padding:8px 14px;text-align:right;color:{_c(_bv)};'>{_bv:+.1%}</td>"
-                   f"<td style='padding:8px 14px;text-align:right;font-weight:700;color:{_c(_df)};'>"
-                   f"{_df * 100:+.1f} pts</td>" if _bv is not None else
-                   f"<td style='padding:8px 14px;text-align:right;color:{C_DIM};'>—</td>"
-                   f"<td style='padding:8px 14px;text-align:right;color:{C_DIM};'>—</td>")
-                + "</tr>")
-        st.markdown(
-            f"<div style='overflow-x:auto;border:1px solid rgba({RGB_TEXT},0.08);border-radius:10px;'>"
-            f"<table style='width:100%;border-collapse:collapse;font-family:{FONT_MONO};"
-            f"font-size:0.82rem;'><thead><tr style='background:rgba({RGB_TEXT},0.03);'>"
-            f"<th style='{_th}text-align:left;'>Periodo</th><th style='{_th}'>Tu portafolio</th>"
-            f"<th style='{_th}'>{bench}</th><th style='{_th}'>Diferencia</th></tr></thead>"
-            f"<tbody>{_rows_pr}</tbody></table></div>",
-            unsafe_allow_html=True)
-        st.caption("Rendimiento TWR (sin efecto de aportaciones). Solo aparecen los periodos que "
-                   "tu historial cubre completos.")
-
-    st.markdown("<br>", unsafe_allow_html=True)
-
-    # ── Gráfico de performance ────────────────────────────────
-    section("RENDIMIENTO ACUMULADO (BASE 100)")
-    st.caption(
-        "📐 **TWR (Time-Weighted Return):** la curva azul muestra rendimiento "
-        "puro — las aportaciones mensuales de capital **no** inflan la línea. "
-        "Activa 'NAV Real' en la leyenda para ver el valor bruto del portafolio."
-    )
-    fig_perf = go.Figure()
-    # Curva principal: TWR (suave, sin saltos por aportaciones)
-    fig_perf.add_trace(go.Scatter(
-        x=twr_aligned.index, y=twr_aligned.values,
-        name="Tu Portafolio (TWR)",
-        line=dict(color=C_BLUE, width=2.5),
-        hovertemplate="%{y:.1f}<extra>Portafolio TWR</extra>",
-    ))
-    # Curva secundaria: NAV real (visible solo si el usuario la activa)
-    fig_perf.add_trace(go.Scatter(
-        x=eq_norm.index, y=eq_norm.values,
-        name="NAV Real (con aportaciones)",
-        line=dict(color=C_BLUE, width=1.2, dash="dot"),
-        opacity=0.45,
-        visible="legendonly",   # oculta por defecto, activar desde la leyenda
-        hovertemplate="%{y:.1f}<extra>NAV Real</extra>",
-    ))
-    if not bench_norm.empty:
+    # ── Resumen: retorno del período (TWR) y gráfica contra el benchmark ──
+    with t_res:
+        r1, r2, r3 = st.columns(3)
+        with r1:
+            kpi_card("Tu portafolio · período", f"{port_period:.1%}",
+                     f"anualizado{'*' if ann_est_port else ''} {port_ann:.1%}",
+                     accent=C_GREEN if port_period >= 0 else C_RED)
+        with r2:
+            if bench_returns.empty:
+                kpi_card(f"{bench} · período", "—", "sin datos del benchmark")
+            else:
+                kpi_card(f"{bench} · período", f"{bench_period:.1%}", f"anualizado {bench_ann:.1%}",
+                         accent=C_GREEN if bench_period >= 0 else C_RED)
+        with r3:
+            if bench_returns.empty:
+                kpi_card("Diferencia", "—", "")
+            else:
+                kpi_card("Diferencia", f"{(port_period - bench_period) * 100:+.1f} pts",
+                         "TWR: sin el efecto de tus aportaciones",
+                         accent=C_GREEN if port_period >= bench_period else C_RED)
+        st.caption("TWR = rendimiento sin el efecto de tus aportaciones; el P&L de arriba sí las incluye, por eso no "
+                   "coinciden." + (f" * Proyección con {n_days_port} días (menos de 1 año): usa el retorno del período."
+                                   if ann_est_port else ""))
+        # ── Gráfico de performance ────────────────────────────────
+        section("RENDIMIENTO ACUMULADO (BASE 100)")
+        with st.expander("¿Cómo se lee la gráfica?"):
+            st.markdown(
+                "📐 **TWR (Time-Weighted Return):** la curva azul muestra rendimiento "
+                "puro — las aportaciones de capital **no** inflan la línea. "
+                "Activa 'NAV Real' en la leyenda para ver el valor bruto del portafolio.")
+        fig_perf = go.Figure()
+        # Curva principal: TWR (suave, sin saltos por aportaciones)
         fig_perf.add_trace(go.Scatter(
-            x=bench_norm.index, y=bench_norm.values,
-            name=bench,
-            line=dict(color=C_MUTED, width=1.5, dash="dash"),
-            hovertemplate="%{y:.1f}<extra>" + bench + "</extra>",
+            x=twr_aligned.index, y=twr_aligned.values,
+            name="Tu Portafolio (TWR)",
+            line=dict(color=C_BLUE, width=2.5),
+            hovertemplate="%{y:.1f}<extra>Portafolio TWR</extra>",
         ))
-    # Extra benchmarks
-    _extra_colors = [C_GOLD,C_PURPLE,C_ORANGE,C_CYAN,C_PINK]
-    for _ei, _eb in enumerate(extra_benches):
-        if _eb in prices_df.columns:
-            _eb_s = prices_df[_eb].dropna()
-            if not _eb_s.empty:
-                _eb_aligned = _eb_s.reindex(equity.index).ffill().bfill()
-                _eb_norm    = _eb_aligned / _eb_aligned.iloc[0] * 100
-                if currency == "MXN":
-                    _eb_norm = _eb_norm * _fx_on_eq / float(_fx_on_eq.iloc[0])
-                fig_perf.add_trace(go.Scatter(
-                    x=_eb_norm.index, y=_eb_norm.values, name=_eb,
-                    line=dict(color=_extra_colors[_ei % len(_extra_colors)],
-                              width=1.5, dash="dashdot"),
-                    hovertemplate="%{y:.1f}<extra>" + _eb + "</extra>",
-                ))
-    perf_layout = {**PLOTLY_LAYOUT}
-    perf_layout["xaxis"] = {
-        **PLOTLY_LAYOUT["xaxis"],
-        "rangeselector": dict(
-            bgcolor=C_CARD,
-            font_color=C_TEXT2,
-            buttons=[
-                dict(count=1, label="1M", step="month", stepmode="backward"),
-                dict(count=6, label="6M", step="month", stepmode="backward"),
-                dict(count=1, label="YTD", step="year", stepmode="todate"),
-                dict(count=1, label="1A", step="year", stepmode="backward"),
-                dict(step="all", label="MAX"),
-            ],
-        ),
-    }
-    fig_perf.update_layout(**perf_layout, yaxis_title="Valor (Base 100)", height=420)
-    show_chart(fig_perf, width="stretch", config=PLOTLY_CONFIG)
+        # Curva secundaria: NAV real (visible solo si el usuario la activa)
+        fig_perf.add_trace(go.Scatter(
+            x=eq_norm.index, y=eq_norm.values,
+            name="NAV Real (con aportaciones)",
+            line=dict(color=C_BLUE, width=1.2, dash="dot"),
+            opacity=0.45,
+            visible="legendonly",   # oculta por defecto, activar desde la leyenda
+            hovertemplate="%{y:.1f}<extra>NAV Real</extra>",
+        ))
+        if not bench_norm.empty:
+            fig_perf.add_trace(go.Scatter(
+                x=bench_norm.index, y=bench_norm.values,
+                name=bench,
+                line=dict(color=C_MUTED, width=1.5, dash="dash"),
+                hovertemplate="%{y:.1f}<extra>" + bench + "</extra>",
+            ))
+        # Extra benchmarks
+        _extra_colors = [C_GOLD,C_PURPLE,C_ORANGE,C_CYAN,C_PINK]
+        for _ei, _eb in enumerate(extra_benches):
+            if _eb in prices_df.columns:
+                _eb_s = prices_df[_eb].dropna()
+                if not _eb_s.empty:
+                    _eb_aligned = _eb_s.reindex(equity.index).ffill().bfill()
+                    _eb_norm    = _eb_aligned / _eb_aligned.iloc[0] * 100
+                    if currency == "MXN":
+                        _eb_norm = _eb_norm * _fx_on_eq / float(_fx_on_eq.iloc[0])
+                    fig_perf.add_trace(go.Scatter(
+                        x=_eb_norm.index, y=_eb_norm.values, name=_eb,
+                        line=dict(color=_extra_colors[_ei % len(_extra_colors)],
+                                  width=1.5, dash="dashdot"),
+                        hovertemplate="%{y:.1f}<extra>" + _eb + "</extra>",
+                    ))
+        perf_layout = {**PLOTLY_LAYOUT}
+        perf_layout["xaxis"] = {
+            **PLOTLY_LAYOUT["xaxis"],
+            "rangeselector": dict(
+                bgcolor=C_CARD,
+                font_color=C_TEXT2,
+                buttons=[
+                    dict(count=1, label="1M", step="month", stepmode="backward"),
+                    dict(count=6, label="6M", step="month", stepmode="backward"),
+                    dict(count=1, label="YTD", step="year", stepmode="todate"),
+                    dict(count=1, label="1A", step="year", stepmode="backward"),
+                    dict(step="all", label="MAX"),
+                ],
+            ),
+        }
+        fig_perf.update_layout(**perf_layout, yaxis_title="Valor (Base 100)", height=420)
+        show_chart(fig_perf, width="stretch", config=PLOTLY_CONFIG)
 
-    # ── Drawdown ──────────────────────────────────────────────
-    section("UNDERWATER — CAÍDAS DESDE MÁXIMOS")
-    dd   = drawdown_series(port_returns) * 100
+        # ── Rendimiento por periodo ──
+        _pr_port  = _period_returns(twr_aligned)
+        _pr_bench = _period_returns(bench_norm) if not bench_norm.empty else {}
+        _pr_port.pop("Desde el inicio", None)        # ese es el «retorno del período» de las tarjetas de arriba
+        _pr_bench.pop("Desde el inicio", None)
+        if _pr_port:
+            section("RENDIMIENTO POR PERIODO")
+            _clr = lambda v: C_GREEN if v >= 0 else C_RED
+            _rows_pr = []
+            for _name, _pv in _pr_port.items():
+                _bv = _pr_bench.get(_name)
+                _rows_pr.append([_name, (f"{_pv:+.1%}", _clr(_pv)),
+                                 (f"{_bv:+.1%}", _clr(_bv)) if _bv is not None else "—",
+                                 ((f"{(_pv - _bv) * 100:+.1f} pts", _clr(_pv - _bv)) if _bv is not None else "—")])
+            data_table(["Periodo", "Tu portafolio", bench, "Diferencia"], _rows_pr)
+            st.caption("Rendimiento TWR (sin efecto de aportaciones). Solo aparecen los periodos que tu historial cubre completos.")
 
-    bench_dd_series = pd.Series(dtype=float)
-    if not bench_returns.empty:
-        bench_dd_series = drawdown_series(bench_returns) * 100
+    # ── Contra el índice: aportado neto, mi portafolio y el gemelo ──
+    with t_idx:
+        render_vs_index(blk, pnl, txns, bench, ccy_sel)
 
-    max_dd_val  = float(dd.min())
-    max_dd_date = dd.idxmin()
-    curr_dd_val = float(dd.iloc[-1]) if len(dd) else 0.0
+    # ── Riesgo ──
+    with t_risk:
+        # ── Riesgo frente al benchmark: beta, alfa, correlación, capturas ──
+        if rel:
+            section(f"RIESGO Y RENDIMIENTO FRENTE A {bench}")
 
-    fig_dd = go.Figure()
-    # Severity zones
-    fig_dd.add_hrect(y0=-10, y1=0,   fillcolor=f"rgba({RGB_RED},0.04)", line_width=0)
-    fig_dd.add_hrect(y0=-20, y1=-10, fillcolor=f"rgba({RGB_RED},0.08)", line_width=0)
-    fig_dd.add_hrect(y0=-100,y1=-20, fillcolor=f"rgba({RGB_RED},0.13)", line_width=0)
-    # Severity labels
-    for lvl, lbl in [(-5,"Leve"),(-15,"Moderado"),(-30,"Severo")]:
-        fig_dd.add_annotation(x=dd.index[min(5,len(dd)-1)], y=lvl,
-            text=lbl, showarrow=False,
-            font=dict(size=9, color=f"rgba({RGB_RED},0.4)", family=FONT_MONO_NAME),
-            xanchor="left")
-    # Benchmark line
-    if not bench_dd_series.empty:
+            def _fmt(v, f):
+                return "—" if v is None or (isinstance(v, float) and np.isnan(v)) else format(v, f)
+
+            _beta, _alpha = rel["Beta"], rel["Alpha anual"]
+            _cu, _cd = rel["Captura alcista"], rel["Captura bajista"]
+            r1, r2, r3, r4, r5, r6 = st.columns(6)
+            with r1: kpi_card("Beta", _fmt(_beta, ".2f"),
+                              "más volátil que el índice" if _beta > 1.05 else
+                              "menos volátil que el índice" if _beta < 0.95 else "similar al índice",
+                              accent=C_PURPLE)
+            with r2: kpi_card("Alfa anual", _fmt(_alpha, "+.1%"), "por encima de lo que explica su beta",
+                              accent=C_GREEN if _alpha >= 0 else C_RED)
+            with r3: kpi_card("Correlación", _fmt(rel["Correlación"], ".2f"),
+                              f"R² {_fmt(rel['R²'], '.0%')} del movimiento")
+            with r4: kpi_card("Tracking error", _fmt(rel["Tracking error"], ".1%"),
+                              f"Info ratio {_fmt(rel['Information ratio'], '.2f')}")
+            with r5: kpi_card("Captura alcista", _fmt(_cu, ".0%"), "de las subidas del índice",
+                              accent=C_GREEN if not np.isnan(_cu) and _cu >= 1 else "")
+            with r6: kpi_card("Captura bajista", _fmt(_cd, ".0%"), "de las caídas del índice",
+                              accent=C_GREEN if not np.isnan(_cd) and _cd < 1 else C_RED)
+            with st.expander("¿Cómo leerlo?"):
+                st.markdown(
+                    f"**Beta {_fmt(_beta, '.2f')}:** si {bench} se mueve 1%, tu portafolio se ha movido en "
+                    f"promedio {_fmt(_beta, '.2f')}%. **Alfa:** rendimiento extra que no viene de simplemente "
+                    f"seguir al índice. **Capturas:** lo ideal es más de 100% en las subidas y menos de 100% "
+                    f"en las caídas. Calculado con {rel['N']} días.")
+
+        # ── Drawdown ──────────────────────────────────────────────
+        section("UNDERWATER — CAÍDAS DESDE MÁXIMOS")
+        dd   = drawdown_series(port_returns) * 100
+
+        bench_dd_series = pd.Series(dtype=float)
+        if not bench_returns.empty:
+            bench_dd_series = drawdown_series(bench_returns) * 100
+
+        max_dd_val  = float(dd.min())
+        max_dd_date = dd.idxmin()
+        curr_dd_val = float(dd.iloc[-1]) if len(dd) else 0.0
+
+        fig_dd = go.Figure()
+        # Severity zones
+        fig_dd.add_hrect(y0=-10, y1=0,   fillcolor=f"rgba({RGB_RED},0.04)", line_width=0)
+        fig_dd.add_hrect(y0=-20, y1=-10, fillcolor=f"rgba({RGB_RED},0.08)", line_width=0)
+        fig_dd.add_hrect(y0=-100,y1=-20, fillcolor=f"rgba({RGB_RED},0.13)", line_width=0)
+        # Severity labels
+        for lvl, lbl in [(-5,"Leve"),(-15,"Moderado"),(-30,"Severo")]:
+            fig_dd.add_annotation(x=dd.index[min(5,len(dd)-1)], y=lvl,
+                text=lbl, showarrow=False,
+                font=dict(size=9, color=f"rgba({RGB_RED},0.4)", family=FONT_MONO_NAME),
+                xanchor="left")
+        # Benchmark line
+        if not bench_dd_series.empty:
+            fig_dd.add_trace(go.Scatter(
+                x=bench_dd_series.index, y=bench_dd_series.values,
+                name=bench, line=dict(color=C_MUTED, width=1.2, dash="dot"),
+                hovertemplate="%{y:.1f}%<extra>" + bench + "</extra>",
+            ))
+        # Portfolio fill
         fig_dd.add_trace(go.Scatter(
-            x=bench_dd_series.index, y=bench_dd_series.values,
-            name=bench, line=dict(color=C_MUTED, width=1.2, dash="dot"),
-            hovertemplate="%{y:.1f}%<extra>" + bench + "</extra>",
+            x=dd.index, y=dd.values,
+            fill="tozeroy", name="Portafolio",
+            line=dict(color=C_RED, width=2),
+            fillcolor=f"rgba({RGB_RED},0.18)",
+            hovertemplate="%{y:.2f}%<extra>Drawdown</extra>",
         ))
-    # Portfolio fill
-    fig_dd.add_trace(go.Scatter(
-        x=dd.index, y=dd.values,
-        fill="tozeroy", name="Portafolio",
-        line=dict(color=C_RED, width=2),
-        fillcolor=f"rgba({RGB_RED},0.18)",
-        hovertemplate="%{y:.2f}%<extra>Drawdown</extra>",
-    ))
-    # Max DD marker
-    if max_dd_date is not None:
-        fig_dd.add_annotation(
-            x=max_dd_date, y=max_dd_val,
-            text=f"Máx DD<br>{max_dd_val:.1f}%",
-            showarrow=True, arrowhead=2, arrowcolor=C_RED, arrowsize=0.8,
-            font=dict(size=10, color=C_RED, family=FONT_MONO_NAME),
-            bgcolor=f"rgba({RGB_BG},0.85)", bordercolor=C_RED,
-            borderwidth=1, borderpad=4, ax=30, ay=-30,
-        )
-    # Rango del eje Y: 50% de margen bajo el max DD real (mínimo -15% para que no se vea flat)
-    _dd_floor  = min(max_dd_val * 1.5, -15.0)
-    # Si también el benchmark tiene drawdowns más profundos, incluirlos
-    if not bench_dd_series.empty:
-        _dd_floor = min(_dd_floor, float(bench_dd_series.min()) * 1.3)
-    _dd_floor  = min(_dd_floor, -5.0)   # nunca menos de -5% de margen visual
+        # Max DD marker
+        if max_dd_date is not None:
+            fig_dd.add_annotation(
+                x=max_dd_date, y=max_dd_val,
+                text=f"Máx DD<br>{max_dd_val:.1f}%",
+                showarrow=True, arrowhead=2, arrowcolor=C_RED, arrowsize=0.8,
+                font=dict(size=10, color=C_RED, family=FONT_MONO_NAME),
+                bgcolor=f"rgba({RGB_BG},0.85)", bordercolor=C_RED,
+                borderwidth=1, borderpad=4, ax=30, ay=-30,
+            )
+        # Rango del eje Y: 50% de margen bajo el max DD real (mínimo -15% para que no se vea flat)
+        _dd_floor  = min(max_dd_val * 1.5, -15.0)
+        # Si también el benchmark tiene drawdowns más profundos, incluirlos
+        if not bench_dd_series.empty:
+            _dd_floor = min(_dd_floor, float(bench_dd_series.min()) * 1.3)
+        _dd_floor  = min(_dd_floor, -5.0)   # nunca menos de -5% de margen visual
 
-    fig_dd.update_layout(**PLOTLY_LAYOUT, height=320)
-    fig_dd.update_yaxes(title_text="Caída desde máximo (%)",
-                        range=[_dd_floor, 0.5],
-                        ticksuffix="%",
-                        showgrid=True, gridcolor=f"rgba({RGB_TEXT},0.05)")
-    fig_dd.update_xaxes(showgrid=False)
-    show_chart(fig_dd, width="stretch", config=PLOTLY_CONFIG)
+        fig_dd.update_layout(**PLOTLY_LAYOUT, height=320)
+        fig_dd.update_yaxes(title_text="Caída desde máximo (%)",
+                            range=[_dd_floor, 0.5],
+                            ticksuffix="%",
+                            showgrid=True, gridcolor=f"rgba({RGB_TEXT},0.05)")
+        fig_dd.update_xaxes(showgrid=False)
+        show_chart(fig_dd, width="stretch", config=PLOTLY_CONFIG)
 
-    # Stats row
-    _in_dd = curr_dd_val < -0.5
-    _dd_clr = C_RED if _in_dd else C_GREEN
-    st.markdown(
-        f"<div style='display:flex;gap:32px;font-family:{FONT_MONO};"
-        f"font-size:0.82rem;color:{C_MUTED};margin-top:-8px;margin-bottom:16px;'>"
-        f"<span>Máx Drawdown: <b style='color:{C_RED};'>{max_dd_val:.2f}%</b></span>"
-        f"<span>DD actual: <b style='color:{_dd_clr};'>{curr_dd_val:.2f}%</b></span>"
-        f"<span>{'⚠️ En drawdown' if _in_dd else '✓ En máximos'}</span>"
-        f"</div>", unsafe_allow_html=True)
+        # Stats row
+        _in_dd = curr_dd_val < -0.5
+        _dd_clr = C_RED if _in_dd else C_GREEN
+        st.markdown(
+            f"<div style='display:flex;gap:32px;font-family:{FONT_MONO};"
+            f"font-size:0.82rem;color:{C_MUTED};margin-top:-8px;margin-bottom:16px;'>"
+            f"<span>DD actual: <b style='color:{_dd_clr};'>{curr_dd_val:.2f}%</b></span>"
+            f"<span>{'⚠️ En drawdown' if _in_dd else '✓ En máximos'}</span>"
+            f"</div>", unsafe_allow_html=True)
+        # ── Beta y correlación móviles ────────────────────────────
+        _both = pd.concat([port_returns.rename("p"), bench_returns.rename("b")],
+                          axis=1, join="inner").dropna()
+        _win = 60 if len(_both) >= 90 else (30 if len(_both) >= 50 else 0)
+        if _win:
+            section(f"BETA Y CORRELACIÓN MÓVILES ({_win} DÍAS)")
+            _roll_beta = (_both["p"].rolling(_win).cov(_both["b"]) / _both["b"].rolling(_win).var()).dropna()
+            _roll_corr = _both["p"].rolling(_win).corr(_both["b"]).dropna()
+            fig_rb = go.Figure()
+            fig_rb.add_trace(go.Scatter(x=_roll_beta.index, y=_roll_beta.values, name="Beta",
+                                        line=dict(color=C_PURPLE, width=2),
+                                        hovertemplate="Beta %{y:.2f}<extra></extra>"))
+            fig_rb.add_trace(go.Scatter(x=_roll_corr.index, y=_roll_corr.values, name="Correlación",
+                                        line=dict(color=C_CYAN, width=1.5, dash="dot"),
+                                        hovertemplate="Correlación %{y:.2f}<extra></extra>"))
+            fig_rb.add_hline(y=1, line_width=1, line_dash="dot", line_color=f"rgba({RGB_TEXT},0.25)")
+            fig_rb.update_layout(**PLOTLY_LAYOUT, height=300)
+            fig_rb.update_layout(legend=dict(orientation="h", y=1.0, yanchor="bottom", x=0,
+                                             bgcolor=f"rgba({RGB_BLACK},0)"))
+            show_chart(fig_rb, width="stretch", config=PLOTLY_CONFIG)
+            st.caption(f"Cómo ha cambiado tu exposición a {bench}. Beta arriba de 1 (línea punteada): "
+                       "en ese tramo el portafolio amplificaba los movimientos del índice.")
+        # ── Posiciones: beta, riesgo y aporte ─────────────────────
+        section("POSICIONES — BETA, RIESGO Y APORTE")
+        _realized = compute_realized_pnl(txns)["by_ticker"]
+        _bench_r_full = prices_df[bench].pct_change() if bench in prices_df.columns else None
+        _pos_rows, _w_beta, _w_cov = [], 0.0, 0.0
+        for _, _r in hdf.iterrows():
+            _t   = str(_r["Ticker"])
+            _px  = float(_live_now.get(_t, {}).get("price", 0) or 0)
+            _val = float(_r["Shares"]) * _px
+            _w   = _val / _nav_now if _nav_now > 0 else 0.0
+            _row = {"Ticker": _t, "Peso": _w * 100, "Beta": None, "Volatilidad": None,
+                    "Rend. precio": None, "Tendencia": None}
+            if _t in prices_df.columns:
+                _s = prices_df[_t].dropna()
+                _rt = _s.pct_change().dropna()
+                if len(_rt) >= 20:
+                    _row["Volatilidad"] = float(_rt.std() * np.sqrt(TRADING_DAYS)) * 100
+                    if _bench_r_full is not None:
+                        _j = pd.concat([_rt.rename("a"), _bench_r_full.rename("b")], axis=1,
+                                       join="inner").dropna()
+                        if len(_j) >= 20 and _j["b"].var() > 0:
+                            _row["Beta"] = float(_j["a"].cov(_j["b"]) / _j["b"].var())
+                            _w_beta += _w * _row["Beta"]; _w_cov += _w
+                if len(_s) >= 2:
+                    _row["Rend. precio"] = float(_s.iloc[-1] / _s.iloc[0] - 1) * 100
+                    _tail = _s.tail(90)               # mini-gráfica: últimos ≤90 días, base 100
+                    _step = max(1, len(_tail) // 45)
+                    _row["Tendencia"] = [round(float(v), 2) for v in (_tail / _tail.iloc[0] * 100).iloc[::_step]]
+            _unreal = _val - float(_r["Shares"]) * float(_r["AvgCost"])
+            _real   = _realized.get(_t, {}).get("realized_pnl", 0.0) + _realized.get(_t, {}).get("dividends", 0.0)
+            _row["Ganancia $"] = _unreal + _real
+            _pos_rows.append(_row)
+        if _pos_rows:
+            _pos_df = pd.DataFrame(_pos_rows).sort_values("Peso", ascending=False)
+            _tot_gain = _pos_df["Ganancia $"].sum()
+            _pos_df["Aporte"] = (_pos_df["Ganancia $"] / abs(_tot_gain) * 100) if abs(_tot_gain) > 0.01 else 0.0
+            st.dataframe(
+                style_money(_pos_df[["Ticker", "Peso", "Tendencia", "Beta", "Volatilidad", "Rend. precio", "Ganancia $", "Aporte"]],
+                            signed=("Ganancia $",)),
+                column_config={
+                    "Ticker": st.column_config.TextColumn("Ticker", width="small"),
+                    "Peso": st.column_config.ProgressColumn("Peso", format="%.1f%%", min_value=0,
+                                                            max_value=float(max(_pos_df["Peso"].max(), 1))),
+                    "Tendencia": st.column_config.LineChartColumn(
+                        "Tendencia", width="small",
+                        help="Precio de los últimos ≤90 días del período mostrado (base 100)"),
+                    "Beta": st.column_config.NumberColumn(f"Beta vs {bench}", format="%.2f"),
+                    "Volatilidad": st.column_config.NumberColumn("Volatilidad anual", format="%.0f%%"),
+                    "Rend. precio": st.column_config.NumberColumn(
+                        "Rend. del precio", format="%+.1f%%",
+                        help="Cambio del precio del activo en el período mostrado (no tu rendimiento)"),
+                    "Ganancia $": st.column_config.NumberColumn(
+                        "Tu ganancia",
+                        help="No realizada + realizada + dividendos de esa posición"),
+                    "Aporte": st.column_config.NumberColumn(
+                        "Aporte a la ganancia", format="%+.0f%%",
+                        help="Qué parte de la ganancia total de las posiciones actuales viene de cada una"),
+                },
+                hide_index=True, width="stretch",
+            )
+            if _w_cov > 0:
+                st.caption(f"Beta ponderada de tus posiciones actuales: **{_w_beta / _w_cov:.2f}**. "
+                           "Puede diferir de la beta histórica de arriba, que refleja lo que tuviste "
+                           "en cada momento. Beta y volatilidad se calculan con los precios del período.")
+        # ── Tabla completa de métricas ────────────────────────────
+        section("MÉTRICAS COMPLETAS")
+        _ann_note = ""
+        all_metric_labels = [
+            ("Volatilidad Anual",            ".1%"),
+            ("Sharpe Ratio",                 ".2f"),
+            ("Sortino Ratio",                ".2f"),
+            ("Calmar Ratio",                 ".2f"),
+            ("Max Drawdown",                 ".1%"),
+            ("Win Rate",                     ".1%"),
+            ("VaR 95%",                      ".2%"),
+            ("CVaR 95%",                     ".2%"),
+        ]
+        _label_key = {}
+        rows = []
+        for label, fmt in all_metric_labels:
+            key = _label_key.get(label, label)
+            pv   = port_metrics.get(key, 0)
+            bv   = bench_metrics.get(key, 0)
+            diff = pv - bv
+            rows.append({
+                "Métrica":    label,
+                "Portafolio": f"{pv:{fmt}}",
+                bench:        f"{bv:{fmt}}",
+                "Diferencia": f"{diff:+{fmt}}",
+            })
+        _xp, _xb = _extreme_stats(port_returns), _extreme_stats(bench_returns)
+        for label, fmt in [("Mejor día", ".2%"), ("Peor día", ".2%"), ("Mejor mes", ".1%"),
+                           ("Peor mes", ".1%"), ("Meses positivos", ".0%")]:
+            pv, bv = _xp.get(label, float("nan")), _xb.get(label, float("nan"))
+            rows.append({
+                "Métrica":    label,
+                "Portafolio": "—" if pd.isna(pv) else f"{pv:{fmt}}",
+                bench:        "—" if pd.isna(bv) else f"{bv:{fmt}}",
+                "Diferencia": "—" if pd.isna(pv) or pd.isna(bv) else f"{pv - bv:+{fmt}}",
+            })
+        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
 
-    # ── Beta y correlación móviles ────────────────────────────
-    _both = pd.concat([port_returns.rename("p"), bench_returns.rename("b")],
-                      axis=1, join="inner").dropna()
-    _win = 60 if len(_both) >= 90 else (30 if len(_both) >= 50 else 0)
-    if _win:
-        section(f"BETA Y CORRELACIÓN MÓVILES ({_win} DÍAS)")
-        _roll_beta = (_both["p"].rolling(_win).cov(_both["b"]) / _both["b"].rolling(_win).var()).dropna()
-        _roll_corr = _both["p"].rolling(_win).corr(_both["b"]).dropna()
-        fig_rb = go.Figure()
-        fig_rb.add_trace(go.Scatter(x=_roll_beta.index, y=_roll_beta.values, name="Beta",
-                                    line=dict(color=C_PURPLE, width=2),
-                                    hovertemplate="Beta %{y:.2f}<extra></extra>"))
-        fig_rb.add_trace(go.Scatter(x=_roll_corr.index, y=_roll_corr.values, name="Correlación",
-                                    line=dict(color=C_CYAN, width=1.5, dash="dot"),
-                                    hovertemplate="Correlación %{y:.2f}<extra></extra>"))
-        fig_rb.add_hline(y=1, line_width=1, line_dash="dot", line_color=f"rgba({RGB_TEXT},0.25)")
-        fig_rb.update_layout(**PLOTLY_LAYOUT, height=300)
-        fig_rb.update_layout(legend=dict(orientation="h", y=1.0, yanchor="bottom", x=0,
-                                         bgcolor=f"rgba({RGB_BLACK},0)"))
-        show_chart(fig_rb, width="stretch", config=PLOTLY_CONFIG)
-        st.caption(f"Cómo ha cambiado tu exposición a {bench}. Beta arriba de 1 (línea punteada): "
-                   "en ese tramo el portafolio amplificaba los movimientos del índice.")
+    # ── Por acción ──
+    with t_stk:
+        s_ret, s_att, s_sell, s_buy = st.tabs(["Rendimiento", "Atribución", "Mis ventas", "Mis compras"])
+        with s_ret:
+            _render_position_returns(txns, tickers, bench, first_txn_date)
+        with s_att:
+            render_attribution(txns, tickers, bench, first_txn_date)
+        with s_sell:
+            render_sells(blk, bench)
+        with s_buy:
+            render_buys(blk, bench)
+        render_trades_missing(blk)
 
-    # ── Rendimiento de cada acción en todo el historial ───────
-    _render_position_returns(txns, tickers, bench, first_txn_date)
-
-    # ── De dónde salió la ganancia y qué costó cada decisión ──
-    render_attribution(txns, tickers, bench, first_txn_date)
-    render_opportunity_cost(txns, tickers, bench, first_txn_date, pnl=portfolio_pnl(_nav_now, txns, _missing_px))
-
-    # ── Posiciones: beta, riesgo y aporte ─────────────────────
-    section("POSICIONES — BETA, RIESGO Y APORTE")
-    _realized = compute_realized_pnl(txns)["by_ticker"]
-    _bench_r_full = prices_df[bench].pct_change() if bench in prices_df.columns else None
-    _pos_rows, _w_beta, _w_cov = [], 0.0, 0.0
-    for _, _r in hdf.iterrows():
-        _t   = str(_r["Ticker"])
-        _px  = float(_live_now.get(_t, {}).get("price", 0) or 0)
-        _val = float(_r["Shares"]) * _px
-        _w   = _val / _nav_now if _nav_now > 0 else 0.0
-        _row = {"Ticker": _t, "Peso": _w * 100, "Beta": None, "Volatilidad": None,
-                "Rend. precio": None, "Tendencia": None}
-        if _t in prices_df.columns:
-            _s = prices_df[_t].dropna()
-            _rt = _s.pct_change().dropna()
-            if len(_rt) >= 20:
-                _row["Volatilidad"] = float(_rt.std() * np.sqrt(TRADING_DAYS)) * 100
-                if _bench_r_full is not None:
-                    _j = pd.concat([_rt.rename("a"), _bench_r_full.rename("b")], axis=1,
-                                   join="inner").dropna()
-                    if len(_j) >= 20 and _j["b"].var() > 0:
-                        _row["Beta"] = float(_j["a"].cov(_j["b"]) / _j["b"].var())
-                        _w_beta += _w * _row["Beta"]; _w_cov += _w
-            if len(_s) >= 2:
-                _row["Rend. precio"] = float(_s.iloc[-1] / _s.iloc[0] - 1) * 100
-                _tail = _s.tail(90)               # mini-gráfica: últimos ≤90 días, base 100
-                _step = max(1, len(_tail) // 45)
-                _row["Tendencia"] = [round(float(v), 2) for v in (_tail / _tail.iloc[0] * 100).iloc[::_step]]
-        _unreal = _val - float(_r["Shares"]) * float(_r["AvgCost"])
-        _real   = _realized.get(_t, {}).get("realized_pnl", 0.0) + _realized.get(_t, {}).get("dividends", 0.0)
-        _row["Ganancia $"] = _unreal + _real
-        _pos_rows.append(_row)
-    if _pos_rows:
-        _pos_df = pd.DataFrame(_pos_rows).sort_values("Peso", ascending=False)
-        _tot_gain = _pos_df["Ganancia $"].sum()
-        _pos_df["Aporte"] = (_pos_df["Ganancia $"] / abs(_tot_gain) * 100) if abs(_tot_gain) > 0.01 else 0.0
-        st.dataframe(
-            _pos_df[["Ticker", "Peso", "Tendencia", "Beta", "Volatilidad", "Rend. precio", "Ganancia $", "Aporte"]],
-            column_config={
-                "Ticker": st.column_config.TextColumn("Ticker", width="small"),
-                "Peso": st.column_config.ProgressColumn("Peso", format="%.1f%%", min_value=0,
-                                                        max_value=float(max(_pos_df["Peso"].max(), 1))),
-                "Tendencia": st.column_config.LineChartColumn(
-                    "Tendencia", width="small",
-                    help="Precio de los últimos ≤90 días del período mostrado (base 100)"),
-                "Beta": st.column_config.NumberColumn(f"Beta vs {bench}", format="%.2f"),
-                "Volatilidad": st.column_config.NumberColumn("Volatilidad anual", format="%.0f%%"),
-                "Rend. precio": st.column_config.NumberColumn(
-                    "Rend. del precio", format="%+.1f%%",
-                    help="Cambio del precio del activo en el período mostrado (no tu rendimiento)"),
-                "Ganancia $": st.column_config.NumberColumn(
-                    "Tu ganancia", format="$%+.2f",
-                    help="No realizada + realizada + dividendos de esa posición"),
-                "Aporte": st.column_config.NumberColumn(
-                    "Aporte a la ganancia", format="%+.0f%%",
-                    help="Qué parte de la ganancia total de las posiciones actuales viene de cada una"),
-            },
-            hide_index=True, width="stretch",
-        )
-        if _w_cov > 0:
-            st.caption(f"Beta ponderada de tus posiciones actuales: **{_w_beta / _w_cov:.2f}**. "
-                       "Puede diferir de la beta histórica de arriba, que refleja lo que tuviste "
-                       "en cada momento. Beta y volatilidad se calculan con los precios del período.")
-
-    # ── Tabla completa de métricas ────────────────────────────
-    section("MÉTRICAS COMPLETAS")
-    _ann_note = " *" if ann_est_port else ""
-    all_metric_labels = [
-        ("Retorno Período",              ".1%"),   # siempre real, sin anualizar
-        (f"Retorno Anualizado{_ann_note}",".1%"),  # puede ser proyección
-        ("Volatilidad Anual",            ".1%"),
-        ("Sharpe Ratio",                 ".2f"),
-        ("Sortino Ratio",                ".2f"),
-        ("Calmar Ratio",                 ".2f"),
-        ("Max Drawdown",                 ".1%"),
-        ("Win Rate",                     ".1%"),
-        ("VaR 95%",                      ".2%"),
-        ("CVaR 95%",                     ".2%"),
-    ]
-    # Mapear nombre de display → clave real en el dict
-    _label_key = {
-        f"Retorno Anualizado{_ann_note}": "Retorno Anualizado",
-    }
-    rows = []
-    for label, fmt in all_metric_labels:
-        key = _label_key.get(label, label)
-        pv   = port_metrics.get(key, 0)
-        bv   = bench_metrics.get(key, 0)
-        diff = pv - bv
-        rows.append({
-            "Métrica":    label,
-            "Portafolio": f"{pv:{fmt}}",
-            bench:        f"{bv:{fmt}}",
-            "Diferencia": f"{diff:+{fmt}}",
+    # ── Calendario ──
+    with t_cal:
+        # ── Retornos mensuales (heatmap) ──────────────────────────
+        section("HEATMAP DE RETORNOS MENSUALES")
+        monthly = (port_returns + 1).resample("ME").prod() - 1
+        monthly_df = pd.DataFrame({
+            "Year":  monthly.index.year,
+            "Month": monthly.index.month,
+            "Ret":   monthly.values,
         })
-    _xp, _xb = _extreme_stats(port_returns), _extreme_stats(bench_returns)
-    for label, fmt in [("Mejor día", ".2%"), ("Peor día", ".2%"), ("Mejor mes", ".1%"),
-                       ("Peor mes", ".1%"), ("Meses positivos", ".0%")]:
-        pv, bv = _xp.get(label, float("nan")), _xb.get(label, float("nan"))
-        rows.append({
-            "Métrica":    label,
-            "Portafolio": "—" if pd.isna(pv) else f"{pv:{fmt}}",
-            bench:        "—" if pd.isna(bv) else f"{bv:{fmt}}",
-            "Diferencia": "—" if pd.isna(pv) or pd.isna(bv) else f"{pv - bv:+{fmt}}",
-        })
-    for label, key, fmt in [("Beta", "Beta", ".2f"), ("Alfa anual", "Alpha anual", "+.1%"),
-                            ("Correlación", "Correlación", ".2f"), ("R²", "R²", ".0%"),
-                            ("Tracking error", "Tracking error", ".1%"),
-                            ("Information ratio", "Information ratio", ".2f"),
-                            ("Captura alcista", "Captura alcista", ".0%"),
-                            ("Captura bajista", "Captura bajista", ".0%")]:
-        v = rel.get(key, float("nan")) if rel else float("nan")
-        rows.append({"Métrica": f"{label} (vs {bench})",
-                     "Portafolio": "—" if pd.isna(v) else f"{v:{fmt}}",
-                     bench: "", "Diferencia": ""})
-    if ann_est_port:
-        rows.append({"Métrica": f"* Proyección basada en {n_days_port} días (<1 año)",
-                     "Portafolio": "", bench: "", "Diferencia": ""})
+        if not monthly_df.empty:
+            pivot = monthly_df.pivot(index="Year", columns="Month", values="Ret")
+            month_names = ["Ene","Feb","Mar","Abr","May","Jun","Jul","Ago","Sep","Oct","Nov","Dic"]
+            pivot.columns = [month_names[m-1] for m in pivot.columns]
 
-    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
-
-    # ── Retornos mensuales (heatmap) ──────────────────────────
-    section("HEATMAP DE RETORNOS MENSUALES")
-    monthly = (port_returns + 1).resample("ME").prod() - 1
-    monthly_df = pd.DataFrame({
-        "Year":  monthly.index.year,
-        "Month": monthly.index.month,
-        "Ret":   monthly.values,
-    })
-    if not monthly_df.empty:
-        pivot = monthly_df.pivot(index="Year", columns="Month", values="Ret")
-        month_names = ["Ene","Feb","Mar","Abr","May","Jun","Jul","Ago","Sep","Oct","Nov","Dic"]
-        pivot.columns = [month_names[m-1] for m in pivot.columns]
-
-        fig_heat = px.imshow(
-            pivot,
-            text_auto=".1%",
-            color_continuous_scale="RdYlGn",
-            zmin=-0.1, zmax=0.1,
-            aspect="auto",
-        )
-        fig_heat.update_layout(
-            **PLOTLY_LAYOUT,
-            height=max(200, len(pivot) * 45 + 80),
-            coloraxis_showscale=False,
-        )
-        show_chart(fig_heat, width="stretch", config=PLOTLY_CONFIG)
+            fig_heat = px.imshow(
+                pivot,
+                text_auto=".1%",
+                color_continuous_scale="RdYlGn",
+                zmin=-0.1, zmax=0.1,
+                aspect="auto",
+            )
+            fig_heat.update_layout(
+                **PLOTLY_LAYOUT,
+                height=max(200, len(pivot) * 45 + 80),
+                coloraxis_showscale=False,
+            )
+            show_chart(fig_heat, width="stretch", config=PLOTLY_CONFIG)

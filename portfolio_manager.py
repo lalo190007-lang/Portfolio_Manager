@@ -152,9 +152,12 @@ def _main_body() -> None:
         return
 
     sections: dict[str, list] = {}
+    nav_pages: dict = {}
     for i, (section_name, title, icon, fn, path) in enumerate(visible_pages(APP_PAGES)):
-        sections.setdefault(section_name, []).append(
-            st.Page(fn, title=title, icon=icon, url_path=path, default=(i == 0)))
+        page = st.Page(fn, title=title, icon=icon, url_path=path, default=(i == 0))
+        sections.setdefault(section_name, []).append(page)
+        nav_pages[path] = page
+    st.session_state["_nav_pages"] = nav_pages        # para enlaces entre páginas (p. ej. Performance → Portfolio)
     nav = st.navigation(sections, position="sidebar")
     render_summary_bar()
     render_fx_notices()

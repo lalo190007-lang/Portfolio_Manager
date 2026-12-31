@@ -40,8 +40,10 @@ from pmgr.engine import (
     adjusted_transactions_df,
     compute_realized_pnl,
     holdings_df,
+    portfolio_pnl,
     transactions_df,
 )
+from pmgr.pages.pnl_panel import SUBTAB_APORTACIONES, render_contrib_panel
 from pmgr.storage import (
     _persisted_state,
     _remember_last_portfolio,
@@ -673,9 +675,11 @@ def tab_editor() -> None:
 
     # ── Panel derecho ─────────────────────────────────────────
     with col_right:
-        sub_tab_txn, sub_tab_pos, sub_tab_sync, sub_tab_tw, sub_tab_split = st.tabs(
-            ["📋 Log de Transacciones", "📊 Posiciones Actuales",
-             "🔄 Sincronizar con Broker", "🎯 Pesos Objetivo", "✂️ Splits"]
+        _sub_labels = ["📋 Log de Transacciones", "📊 Posiciones Actuales", SUBTAB_APORTACIONES,
+                       "🔄 Sincronizar con Broker", "🎯 Pesos Objetivo", "✂️ Splits"]
+        _sub_default = st.session_state.pop("_portfolio_subtab", None)      # p. ej. «Corregir» desde Performance
+        (sub_tab_txn, sub_tab_pos, sub_tab_contrib, sub_tab_sync, sub_tab_tw, sub_tab_split) = st.tabs(
+            _sub_labels, default=_sub_default if _sub_default in _sub_labels else None
         )
 
         # ── Sub-tab: Log de transacciones ─────────────────────
@@ -898,6 +902,14 @@ def tab_editor() -> None:
                     f"P&L realizado (total): **${total_real_pos:+,.2f}**  ·  "
                     f"P&L combinado: **${total_unreal_pos + total_real_pos:+,.2f}**"
                 )
+
+        # ── Sub-tab: Aportaciones (depósitos y retiros, estimados corregibles, comparar con el broker) ──
+        with sub_tab_contrib:
+            _hdf_c = holdings_df()
+            _live_c = fetch_live_prices(tuple(sorted(_hdf_c["Ticker"].tolist()))) if not _hdf_c.empty else {}
+            _nav_c = sum(float(r["Shares"]) * _live_c.get(r["Ticker"], {}).get("price", 0) for _, r in _hdf_c.iterrows())
+            _miss_c = [r["Ticker"] for _, r in _hdf_c.iterrows() if not _live_c.get(r["Ticker"], {}).get("price", 0)]
+            render_contrib_panel(portfolio_pnl(_nav_c, adjusted_transactions_df(), _miss_c))
 
         # ── Sub-tab: Sincronizar con broker ───────────────────
         with sub_tab_sync:

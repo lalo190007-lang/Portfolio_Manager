@@ -519,6 +519,16 @@ hr { border-color: var(--border) !important; }
     .pm-sticky .pm-st-hide-sm, .pm-sticky .pm-st-sep { display: none; }
 }
 
+/* ── Tarjetas en fila de 4: en celular van de 2 en 2 ────────── */
+@media (max-width: 760px) {
+    [class*="st-key-kpi4"] [data-testid="stHorizontalBlock"] { flex-wrap: wrap !important; gap: 8px !important; }
+    [class*="st-key-kpi4"] [data-testid="stColumn"] { flex: 1 1 calc(50% - 8px) !important; min-width: calc(50% - 8px) !important; width: calc(50% - 8px) !important; }
+    /* tablas compactas (data_table): más angostas para que quepan sin deslizar */
+    .pm-dt table { font-size: 0.7rem !important; }
+    .pm-dt th, .pm-dt td { padding: 7px 6px !important; }
+    .pm-dt th { white-space: normal !important; font-size: 0.56rem !important; letter-spacing: .3px !important; }
+}
+
 /* ── Estados vacíos y de carga ────────────────────────────── */
 .pm-empty {
     display: flex; flex-direction: column; align-items: center; text-align: center;
@@ -838,6 +848,60 @@ def kpi_card(label: str, value: str, sub: str = "", accent: str = "") -> None:
 
 def section(title: str) -> None:
     st.markdown(f'<div class="section-label">{_gl_wrap(title)}</div>', unsafe_allow_html=True)
+
+
+# ─────────────────────────────────────────────────────────────
+# Formato de montos y tablas compactas (mismas reglas en toda la app)
+# ─────────────────────────────────────────────────────────────
+def md_safe(text: str) -> str:
+    """Escapa «$» para st.caption / st.markdown: dos «$» en la misma línea se leerían como fórmula (LaTeX)."""
+    return str(text).replace("$", "\\$")
+
+
+def money(v, ccy: str = "USD", signed: bool = False, dec: int = 0) -> str:
+    """Un monto con el mismo formato en todas partes: «$1,234», «+$607», «−$38»; en pesos «MX$36,889».
+    El signo va ANTES del símbolo (nunca «$+607»). `None` → «—»."""
+    if v is None or (isinstance(v, float) and v != v):
+        return "—"
+    sym = "MX$" if ccy == "MXN" else "$"
+    body = f"{abs(v):,.{dec}f}"
+    if float(f"{abs(v):.{dec}f}") == 0:
+        return f"{sym}{body}"
+    sign = ("+" if v > 0 else "−") if signed else ("−" if v < 0 else "")
+    return f"{sign}{sym}{body}"
+
+
+def style_money(df: pd.DataFrame, signed: tuple = (), plain: tuple = (), dec: int = 2):
+    """Pinta columnas de montos de un DataFrame con `money()` sin perder el orden numérico al ordenar.
+    `signed`: columnas con «+»/«−» (ganancias); `plain`: montos sin signo (lo comprado)."""
+    fmt = {c: (lambda v: money(v, signed=True, dec=dec)) for c in signed if c in df.columns}
+    fmt.update({c: (lambda v: money(v, dec=dec)) for c in plain if c in df.columns})
+    return df.style.format(fmt, na_rep="—")
+
+
+def data_table(headers: list, rows: list, first_left: bool = True) -> None:
+    """Tabla compacta con el estilo de la app (la de «Rendimiento por periodo»). `rows`: lista de filas; cada celda es
+    un texto o un par (texto, color). Se desliza en horizontal en pantallas angostas."""
+    import html as _html
+    th = (f"padding:8px 12px;font-size:0.62rem;letter-spacing:.8px;color:{C_DIM};text-transform:uppercase;"
+          "font-weight:700;white-space:nowrap;")
+    head = "".join(f"<th style='{th}text-align:{'left' if (i == 0 and first_left) else 'right'};'>{_html.escape(str(h))}</th>"
+                   for i, h in enumerate(headers))
+    body = ""
+    for r in rows:
+        tds = ""
+        for i, c in enumerate(r):
+            txt, clr = (c if isinstance(c, tuple) else (c, None))
+            left = i == 0 and first_left
+            style = (f"padding:8px 12px;white-space:nowrap;text-align:{'left' if left else 'right'};"
+                     f"color:{clr or (C_TEXT3 if left else C_TEXT)};" + ("" if left else "font-weight:600;"))
+            tds += f"<td style='{style}'>{_html.escape(str(txt))}</td>"
+        body += f"<tr style='border-bottom:1px solid rgba({RGB_TEXT},0.05);'>{tds}</tr>"
+    st.markdown(
+        f"<div class='pm-dt' style='overflow-x:auto;border:1px solid rgba({RGB_TEXT},0.08);border-radius:10px;margin:4px 0 8px;'>"
+        f"<table style='width:100%;border-collapse:collapse;font-family:{FONT_MONO};font-size:0.82rem;'>"
+        f"<thead><tr style='background:rgba({RGB_TEXT},0.03);'>{head}</tr></thead><tbody>{body}</tbody></table></div>",
+        unsafe_allow_html=True)
 
 
 def badge(value: float, fmt: str = ".2%", threshold: float = 0.0) -> str:

@@ -9,6 +9,7 @@ import pytest
 import streamlit as st
 
 from pmgr import engine as E
+from pmgr import insights as I
 from pmgr import pnl as P
 
 
@@ -470,28 +471,87 @@ def test_los_pesos_por_posicion_no_incluyen_el_efectivo(monkeypatch):
     assert tot["nav"] == pytest.approx(1000.0) and tot["pnl"]["value"] == pytest.approx(5000.0)
 
 
-def test_modo_privado_no_muestra_montos(monkeypatch):
-    from pmgr.pages import pnl_panel
+def _capturar(monkeypatch, privado: bool):
     out = []
     for fn in ("markdown", "caption", "warning", "info"):
         monkeypatch.setattr(st, fn, lambda body, *a, **k: out.append(str(body)))
-    monkeypatch.setattr(st, "session_state", {"private_mode": True})
+    monkeypatch.setattr(st, "session_state", {"private_mode": privado})
+    return out
+
+
+def _gemelo_simple():
+    # el mismo depósito de 1,000 en un índice que pasa de 100 a 110 → el gemelo vale 1,100 (tú: 1,227)
+    px = _bench({"2026-01-02": 100.0, "2027-01-02": 110.0})
+    return I.benchmark_replica([(pd.Timestamp("2026-01-02"), 1000.0)], px, 1227.0)
+
+
+def test_modo_privado_no_muestra_montos(monkeypatch):
+    from pmgr.pages import attribution, pnl_panel
+    out = _capturar(monkeypatch, True)
     r = P.compute_pnl(T(BASE), 1100.0, fx_now=22.0, as_of=date(2027, 1, 2))
     r["flags"].append(("warn", "Venta de más: 120.00 USD no cuentan; efectivo −500.00 MXN."))
-    leg = P.legacy_numbers(1100.0, 925.0, 50.0, 2.0, 450.0)
-    pnl_panel.render_money_panel(pnl=r, legacy=leg, currency="USD")
-    txt = "\n".join(out)
-    for monto in ("1,227", "1,100", "1,000", "127", "227.00", "26,994", "6,994", "20,000", "120.00", "500.00"):
+    cmp = P.compare_twin(r, _gemelo_simple())
+    pnl_panel.headline(pnl=r, cmp=cmp, currency="USD", bench="SPY")
+    rows = attribution._twin_rows(r, cmp, "USD", True)
+    txt = "\n".join(out) + "\n" + str(rows)
+    for monto in ("1,227", "1,100", "1,000", "127", "227", "26,994", "6,994", "20,000", "120.00", "500.00"):
         assert monto not in txt, monto
-    assert "+22.70%" in txt and "modo privado" in txt.lower()          # el % y la XIRR sí se ven
+    assert "+22.70%" in txt and "+12.70 pts" in txt            # el % y la diferencia en puntos sí se ven
     assert P.mask_amounts("faltan 1,234.56 USD y −500 MXN") == "faltan ••• y •••"
+
+
+def test_formato_de_montos():
+    from pmgr.theme import money
+    assert money(1234) == "$1,234" and money(607, signed=True) == "+$607" and money(-38, signed=True) == "−$38"
+    assert money(36889.4, "MXN") == "MX$36,889" and money(None) == "—" and money(-0.004, signed=True) == "$0"
+    assert money(-12.345, signed=True, dec=2) == "−$12.35" and "$+" not in money(5, signed=True)
+
+
+def test_md_safe_evita_que_dos_dolares_se_lean_como_formula():
+    from pmgr.theme import md_safe, money
+    t = md_safe(f"Aportado neto: {money(407)} (depósitos {money(407)} − retiros {money(0)})")
+    assert t.count("\\$") == 3 and t.replace("\\$", "") .count("$") == 0
+    assert md_safe("sin dinero") == "sin dinero"
+
+
+def test_tarjetas_de_arriba_en_usd_y_en_mxn(monkeypatch):
+    from pmgr.pages import pnl_panel
+    # valor 1,227 · aportado 1,000 (20,000 MXN) · TC hoy 22 → 26,994 MXN · P&L 227 USD (22.70 %) · 6,994 MXN (34.97 %)
+    # gemelo 1,100 → ventaja +127 USD = 127 × 22 = 2,794 MXN · +12.70 pts de P&L %
+    r = P.compute_pnl(T(BASE), 1100.0, fx_now=22.0, as_of=date(2027, 1, 2))
+    cmp = P.compare_twin(r, _gemelo_simple())
+    out = _capturar(monkeypatch, False)
+    pnl_panel.headline(pnl=r, cmp=cmp, currency="USD", bench="SPY")
+    usd = "\n".join(out)
+    for esperado in ("$1,227", "+$227", "+22.70%", "$1,000 aportados", "+$127", "+12.70 pts"):
+        assert esperado in usd, esperado
+    assert "$+" not in usd
+    out.clear()
+    pnl_panel.headline(pnl=r, cmp=cmp, currency="MXN", bench="SPY")
+    mxn = "\n".join(out)
+    for esperado in ("MX$26,994", "+MX$6,994", "+34.97%", "MX$20,000 aportados", "+MX$2,794"):
+        assert esperado in mxn, esperado
+
+
+def test_tabla_contra_el_indice_en_la_moneda_elegida():
+    from pmgr.pages import attribution
+    r = P.compute_pnl(T(BASE), 1100.0, fx_now=22.0, as_of=date(2027, 1, 2))
+    cmp = P.compare_twin(r, _gemelo_simple())
+    usd = {row[0]: row for row in attribution._twin_rows(r, cmp, "USD", False)}
+    assert usd["Aportado neto"][1:3] == ["$1,000", "$1,000"]
+    assert usd["Valor hoy"][1] == "$1,227" and usd["Valor hoy"][2] == "$1,100" and usd["Valor hoy"][3][0] == "+$127"
+    assert usd["P&L"][1] == "+$227" and usd["P&L"][2] == "+$100"
+    assert usd["P&L %"][1] == "+22.70%" and usd["P&L %"][2] == "+10.00%" and usd["P&L %"][3][0] == "+12.70 pts"
+    mxn = {row[0]: row for row in attribution._twin_rows(r, cmp, "MXN", False)}
+    assert mxn["Valor hoy"][1] == "MX$26,994" and mxn["Valor hoy"][2] == "MX$24,200"
+    # sin gemelo: todo «—», nunca un número inventado
+    vacio = {row[0]: row for row in attribution._twin_rows(r, P.compare_twin(r, None), "USD", False)}
+    assert vacio["Valor hoy"][2] == "—" and vacio["P&L %"][2] == "—"
 
 
 # ─────────────────────────────────────────────────────────────
 # Portafolio GEMELO: cada depósito compra el índice, cada retiro lo vende (insights.benchmark_replica)
 # ─────────────────────────────────────────────────────────────
-from pmgr import insights as I
-
 
 def _bench(prices: dict) -> pd.Series:
     return pd.Series(list(prices.values()), index=pd.to_datetime(list(prices.keys())), dtype=float)
